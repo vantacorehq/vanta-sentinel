@@ -62,6 +62,20 @@ pub fn record_with_policy(
     let stream_limit = usize::try_from(max_snapshot_bytes / 2)
         .context("capture limit exceeds address space")?;
     let (program, args) = command.split_first().context("missing command")?;
+    let environment = if redact_environment {
+        None
+    } else {
+        let mut values = BTreeMap::new();
+        let mut total = 0usize;
+        for (key, value) in std::env::vars_os() {
+            let key = key.to_string_lossy().into_owned();
+            let value = value.to_string_lossy().into_owned();
+            total = total.saturating_add(key.len()).saturating_add(value.len());
+            anyhow::ensure!(total <= 1024 * 1024, "captured environment exceeds 1 MiB limit");
+            values.insert(key, value);
+        }
+        Some(values)
+    };
     let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let mut child = Command::new(program)
         .args(args)
@@ -83,18 +97,6 @@ pub fn record_with_policy(
     let (stderr, stderr_total_bytes, stderr_truncated) = stderr_reader
         .join().map_err(|_| anyhow::anyhow!("stderr capture thread panicked"))??;
 
-    let environment = if redact_environment {
-        None
-    } else {
-        let mut values = BTreeMap::new();
-        let mut total = 0usize;
-        for (key, value) in std::env::vars() {
-            total = total.saturating_add(key.len()).saturating_add(value.len());
-            anyhow::ensure!(total <= 1024 * 1024, "captured environment exceeds 1 MiB limit");
-            values.insert(key, value);
-        }
-        Some(values)
-    };
     let envelope = CaptureEnvelope {
         format: "vanta-sentinel-process-observation-v1",
         captured_unix_ns: start,
