@@ -1,13 +1,73 @@
 use anyhow::{bail, Context, Result};
-use std::process::Command;
+use serde::Serialize;
+use std::{
+    path::Path,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use sentinel_core::{
+    event::{Event, EventKind},
+    snapshot,
+};
 
-/// Portable child-process supervision only. This backend does not claim OS-level
-/// file or network interception. Enforcement requests fail closed until a real
-/// platform backend is installed.
-pub fn watch(command: &[String], kill_on_leak: bool) -> Result<()> {
-    let (program,args) = command.split_first().context("missing child command")?;
-    if kill_on_leak { bail!("--kill-on-leak requires a platform enforcement backend; refusing an unenforced run"); }
-    let status = Command::new(program).args(args).status().with_context(|| format!("starting {program}"))?;
-    if !status.success() { bail!("child process exited with {status}"); }
+#[derive(Serialize)]
+struct ProcessEvidence {
+    format: &'static str,
+    started_unix_ns: u128,
+    finished_unix_ns: u128,
+    events: Vec<Event>,
+}
+
+/// Portable child-process supervision with optional integrity-protected lifecycle evidence.
+/// This backend does not claim OS-level file or network interception.
+pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path>) -> Result<()> {
+    let (program, args) = command.split_first().context("missing child command")?;
+    if kill_on_leak {
+        bail!("--kill-on-leak requires a platform enforcement backend; refusing an unenforced run");
+    }
+
+    let started = timestamp_ns()?;
+    let mut child = Command::new(program)
+        .args(args)
+        .spawn()
+        .with_context(|| format!("starting {program}"))?;
+    let process_id = child.id();
+    let start_event = Event {
+        sequence: 0,
+        timestamp_unix_ns: started,
+        process_id,
+        kind: EventKind::ProcessStart,
+        subject: program.clone(),
+        detail: format!("argv_count={}", command.len()),
+    };
+
+    let status = child.wait().with_context(|| format!("waiting for {program}"))?;
+    let finished = timestamp_ns()?;
+    let exit_event = Event {
+        sequence: 1,
+        timestamp_unix_ns: finished,
+        process_id,
+        kind: EventKind::ProcessExit,
+        subject: program.clone(),
+        detail: format!("success={} code={:?}", status.success(), status.code()),
+    };
+
+    if let Some(path) = evidence_path {
+        let evidence = ProcessEvidence {
+            format: "vanta-sentinel-process-lifecycle-v1",
+            started_unix_ns: started,
+            finished_unix_ns: finished,
+            events: vec![start_event, exit_event],
+        };
+        snapshot::write(path, &serde_json::to_vec(&evidence)?)?;
+    }
+
+    if !status.success() {
+        bail!("child process exited with {status}");
+    }
     Ok(())
+}
+
+fn timestamp_ns() -> Result<u128> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos())
 }
