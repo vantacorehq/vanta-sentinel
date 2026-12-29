@@ -102,7 +102,7 @@ fn start_path_monitor(
 }
 
 fn push_event(events: &mut Vec<Event>, process_id: u32, kind: EventKind, subject: String, detail: String) {
-    if events.len() < MAX_WATCH_EVENTS - 1 {
+    if kind == EventKind::ProcessExit && events.len() < MAX_WATCH_EVENTS {
         events.push(Event {
             sequence: events.len() as u64,
             timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
@@ -111,7 +111,16 @@ fn push_event(events: &mut Vec<Event>, process_id: u32, kind: EventKind, subject
             subject,
             detail,
         });
-    } else if events.len() == MAX_WATCH_EVENTS - 1 {
+    } else if events.len() < MAX_WATCH_EVENTS - 2 {
+        events.push(Event {
+            sequence: events.len() as u64,
+            timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
+            process_id,
+            kind,
+            subject,
+            detail,
+        });
+    } else if events.len() == MAX_WATCH_EVENTS - 2 {
         events.push(Event {
             sequence: events.len() as u64,
             timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
