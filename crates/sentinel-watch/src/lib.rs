@@ -355,6 +355,33 @@ mod tests {
     }
 
     #[test]
+    fn timeout_terminates_child_and_persists_exit_evidence() {
+        let executable = std::env::current_exe().unwrap();
+        let path = std::env::temp_dir().join(format!("sentinel-timeout-{}.vsnap", std::process::id()));
+        let command = vec![
+            executable.to_string_lossy().into_owned(),
+            "--ignored".into(),
+            "--exact".into(),
+            "tests::child_sleep_helper".into(),
+            "--nocapture".into(),
+        ];
+        let result = watch(
+            &command,
+            false,
+            Some(&path),
+            Some(Duration::from_millis(50)),
+            &[],
+        );
+        assert!(result.unwrap_err().to_string().contains("supervision timeout"));
+        let payload = snapshot::read_payload(&path).unwrap();
+        let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert!(evidence["events"].as_array().unwrap().iter()
+            .any(|event| event["kind"] == "process_exit"
+                && event["detail"].as_str().is_some_and(|detail| detail.contains("timed_out=true"))));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn records_process_start_and_exit_events() {
         let executable = std::env::current_exe().unwrap();
         let path = std::env::temp_dir().join(format!("sentinel-watch-{}.vsnap", std::process::id()));
