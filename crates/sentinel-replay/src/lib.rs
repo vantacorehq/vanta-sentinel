@@ -11,10 +11,10 @@ use std::{
 const MAX_CAPTURE_STREAM_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(serde::Serialize)]
-struct CaptureEnvelope<'a> {
+struct CaptureEnvelope {
     format: &'static str,
     captured_unix_ns: u128,
-    argv: &'a [String],
+    argv: Vec<String>,
     status_code: Option<i32>,
     stdout: String,
     stderr: String,
@@ -25,6 +25,34 @@ struct CaptureEnvelope<'a> {
     environment: Option<BTreeMap<String, String>>,
     environment_redacted: bool,
     replay_class: &'static str,
+}
+
+fn redact_argv(command: &[String]) -> Vec<String> {
+    let sensitive = ["password", "passwd", "secret", "token", "api-key", "api_key", "access-key"];
+    let mut redact_next = false;
+    let mut redacted = Vec::with_capacity(command.len());
+    for argument in command {
+        if redact_next {
+            redacted.push("<redacted>".into());
+            redact_next = false;
+            continue;
+        }
+        let lower = argument.to_ascii_lowercase();
+        if let Some((key, _)) = lower.split_once('=') {
+            if sensitive.iter().any(|marker| key.contains(marker)) {
+                let original_key = argument.split_once('=').map(|(key, _)| key).unwrap_or(argument);
+                redacted.push(format!("{original_key}=<redacted>"));
+                continue;
+            }
+        }
+        if sensitive.iter().any(|marker| lower == format!("--{marker}") || lower == format!("-{marker}")) {
+            redacted.push(argument.clone());
+            redact_next = true;
+        } else {
+            redacted.push(argument.clone());
+        }
+    }
+    redacted
 }
 
 fn read_capture<R: Read>(mut reader: R, limit: usize) -> Result<(String, u64, bool)> {
@@ -100,7 +128,7 @@ pub fn record_with_policy(
     let envelope = CaptureEnvelope {
         format: "vanta-sentinel-process-observation-v1",
         captured_unix_ns: start,
-        argv: command,
+        argv: redact_argv(command),
         status_code: status.code(),
         stdout,
         stderr,
@@ -182,6 +210,27 @@ mod tests {
         sentinel_core::snapshot::write(&path, &serde_json::to_vec(&evidence).unwrap()).unwrap();
         replay(&path).unwrap();
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn redacts_sensitive_command_arguments() {
+        let args = vec![
+            "worker".into(),
+            "--api-key".into(),
+            "secret-value".into(),
+            "--mode=fast".into(),
+            "--token=inline-secret".into(),
+        ];
+        assert_eq!(
+            redact_argv(&args),
+            vec![
+                "worker",
+                "--api-key",
+                "<redacted>",
+                "--mode=fast",
+                "--token=<redacted>",
+            ]
+        );
     }
 
     #[test]
