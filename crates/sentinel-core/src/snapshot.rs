@@ -4,11 +4,18 @@ use std::{fs, io::Write, path::Path};
 use crate::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 
 const HEADER_LEN: usize = 54;
+const MAX_PAYLOAD_LEN: u64 = 64 * 1024 * 1024;
+
 #[derive(Debug)]
-pub struct SnapshotInfo { pub version: u16, pub payload_len: u64, pub payload_sha256: String }
+pub struct SnapshotInfo {
+    pub version: u16,
+    pub payload_len: u64,
+    pub payload_sha256: String,
+}
 
 pub fn write(path: &Path, payload: &[u8]) -> Result<()> {
     let len = u64::try_from(payload.len()).context("snapshot payload too large")?;
+    ensure!(len <= MAX_PAYLOAD_LEN, "snapshot payload exceeds configured maximum");
     let crc = crc32c::crc32c(payload);
     let digest = Sha256::digest(payload);
     let mut file = fs::File::create(path)?;
@@ -21,37 +28,109 @@ pub fn write(path: &Path, payload: &[u8]) -> Result<()> {
     file.sync_all()?;
     Ok(())
 }
+
 pub fn inspect(path: &Path) -> Result<SnapshotInfo> {
+    let metadata = fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
+    ensure!(
+        metadata.len() >= HEADER_LEN as u64,
+        "snapshot header is truncated"
+    );
+    ensure!(
+        metadata.len() <= HEADER_LEN as u64 + MAX_PAYLOAD_LEN,
+        "snapshot exceeds configured maximum size"
+    );
+
     let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    ensure!(bytes.len() >= HEADER_LEN, "snapshot header is truncated");
     ensure!(&bytes[..8] == SNAPSHOT_MAGIC, "invalid snapshot magic");
+
     let version = u16::from_le_bytes(bytes[8..10].try_into()?);
-    ensure!(version == SNAPSHOT_VERSION, "unsupported snapshot version {version}");
-    let len = u64::from_le_bytes(bytes[10..18].try_into()?);
-    let expected = usize::try_from(len).context("payload length exceeds address space")?;
-    ensure!(bytes.len() == HEADER_LEN.checked_add(expected).context("length overflow")?, "snapshot length mismatch");
+    ensure!(
+        version == SNAPSHOT_VERSION,
+        "unsupported snapshot version {version}"
+    );
+
+    let payload_len = u64::from_le_bytes(bytes[10..18].try_into()?);
+    ensure!(
+        payload_len <= MAX_PAYLOAD_LEN,
+        "snapshot payload exceeds configured maximum"
+    );
+    let expected_len = usize::try_from(payload_len)
+        .context("payload length exceeds address space")?;
+    ensure!(
+        bytes.len() == HEADER_LEN.checked_add(expected_len).context("length overflow")?,
+        "snapshot length mismatch"
+    );
+
     let payload = &bytes[HEADER_LEN..];
-    ensure!(crc32c::crc32c(payload) == u32::from_le_bytes(bytes[18..22].try_into()?), "CRC32C mismatch");
+    let expected_crc = u32::from_le_bytes(bytes[18..22].try_into()?);
+    ensure!(crc32c::crc32c(payload) == expected_crc, "CRC32C mismatch");
+
     let digest = Sha256::digest(payload);
     ensure!(&digest[..] == &bytes[22..54], "SHA-256 mismatch");
-    Ok(SnapshotInfo { version, payload_len: len, payload_sha256: digest.iter().map(|b| format!("{b:02x}")).collect() })
+
+    Ok(SnapshotInfo {
+        version,
+        payload_len,
+        payload_sha256: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
+    })
 }
-pub fn verify(path: &Path) -> Result<()> { inspect(path).map(|_| ()) }
-pub fn read_payload(path: &Path) -> Result<Vec<u8>> { inspect(path)?; Ok(fs::read(path)?[HEADER_LEN..].to_vec()) }
+
+pub fn verify(path: &Path) -> Result<()> {
+    inspect(path).map(|_| ())
+}
+
+pub fn read_payload(path: &Path) -> Result<Vec<u8>> {
+    inspect(path)?;
+    Ok(fs::read(path)?[HEADER_LEN..].to_vec())
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn round_trip_and_verify() {
-        let path = std::env::temp_dir().join(format!("sentinel-{}.vsnap", std::process::id()));
+
+    fn temp_path(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "sentinel-{label}-{}-{}.vsnap",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ))
+    }
+
+    #[test]
+    fn round_trip_and_verify() {
+        let path = temp_path("roundtrip");
         write(&path, b"evidence").unwrap();
         assert_eq!(read_payload(&path).unwrap(), b"evidence");
         verify(&path).unwrap();
         let _ = fs::remove_file(path);
     }
-    #[test] fn rejects_truncated_header() {
-        let path = std::env::temp_dir().join(format!("sentinel-bad-{}.vsnap", std::process::id()));
+
+    #[test]
+    fn rejects_truncated_header() {
+        let path = temp_path("truncated");
         fs::write(&path, b"VSNAP").unwrap();
+        assert!(verify(&path).is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_payload_tampering() {
+        let path = temp_path("tampered");
+        write(&path, b"trusted").unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() ^= 0x01;
+        fs::write(&path, bytes).unwrap();
+        assert!(verify(&path).is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_declared_length_mismatch() {
+        let path = temp_path("length");
+        write(&path, b"payload").unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[10..18].copy_from_slice(&999u64.to_le_bytes());
+        fs::write(&path, bytes).unwrap();
         assert!(verify(&path).is_err());
         let _ = fs::remove_file(path);
     }
