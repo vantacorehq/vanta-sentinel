@@ -304,7 +304,7 @@ mod tests {
     #[test]
     #[ignore]
     fn child_sleep_helper() {
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(Duration::from_secs(2));
     }
 
     #[test]
