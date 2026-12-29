@@ -367,6 +367,44 @@ mod tests {
     }
 
     #[test]
+    fn kill_on_leak_terminates_child_after_sensitive_path_change() {
+        let root = std::env::temp_dir().join(format!("sentinel-kill-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let evidence_path = root.join("events.vsnap");
+        let changed_file = root.join("credential-file");
+        let writer_path = changed_file.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            std::fs::write(writer_path, b"changed").unwrap();
+        });
+
+        let executable = std::env::current_exe().unwrap();
+        let command = vec![
+            executable.to_string_lossy().into_owned(),
+            "--ignored".into(),
+            "--exact".into(),
+            "tests::child_sleep_helper".into(),
+            "--nocapture".into(),
+        ];
+        let result = watch(
+            &command,
+            true,
+            Some(&evidence_path),
+            Some(Duration::from_secs(5)),
+            &[root.clone()],
+        );
+        writer.join().unwrap();
+        assert!(result.unwrap_err().to_string().contains("sensitive-path change"));
+
+        let payload = snapshot::read_payload(&evidence_path).unwrap();
+        let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert!(evidence["events"].as_array().unwrap().iter()
+            .any(|event| event["kind"] == "process_exit"
+                && event["detail"].as_str().is_some_and(|detail| detail.contains("policy_violation=true"))));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn requires_sensitive_paths_for_kill_on_leak() {
         let result = watch(&["not-started".into()], true, None, None, &[]);
         assert!(result.unwrap_err().to_string().contains("configured sensitive path"));
