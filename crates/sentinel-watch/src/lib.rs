@@ -63,10 +63,9 @@ fn target_matches(target: &WatchTarget, path: &Path) -> bool {
 }
 
 type FsReceiver = Receiver<notify::Result<notify::Event>>;
+type PathMonitor = (Option<notify::RecommendedWatcher>, Option<FsReceiver>, Vec<WatchTarget>, Arc<AtomicU64>);
 
-fn start_path_monitor(
-    paths: &[PathBuf],
-) -> Result<(Option<notify::RecommendedWatcher>, Option<FsReceiver>, Vec<WatchTarget>, Arc<AtomicU64>)> {
+fn start_path_monitor(paths: &[PathBuf]) -> Result<PathMonitor> {
     let lost = Arc::new(AtomicU64::new(0));
     if paths.is_empty() {
         return Ok((None, None, Vec::new(), lost));
