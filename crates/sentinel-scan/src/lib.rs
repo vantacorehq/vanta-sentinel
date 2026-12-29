@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::{
@@ -19,6 +19,7 @@ pub struct Finding {
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanReport {
     pub files_scanned: usize,
+    pub bytes_scanned: u64,
     pub findings: Vec<Finding>,
     pub score: f64,
 }
@@ -29,6 +30,7 @@ const EXTENSIONS: &[&str] = &[
 const EXCLUDED_DIRS: &[&str] = &[
     ".git", "target", "node_modules", "vendor", "build", "dist",
 ];
+const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 
 fn should_descend(entry: &DirEntry) -> bool {
     !entry.file_type().is_dir()
@@ -39,86 +41,69 @@ fn should_descend(entry: &DirEntry) -> bool {
 }
 
 pub fn scan_path(root: &Path) -> Result<ScanReport> {
-    let paths: Vec<PathBuf> = WalkDir::new(root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(should_descend)
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_file())
-        .filter(|entry| {
-            entry
-                .path()
-                .extension()
-                .and_then(|value| value.to_str())
-                .is_some_and(|extension| EXTENSIONS.contains(&extension))
-        })
-        .map(|entry| entry.into_path())
-        .collect();
+    let mut paths = Vec::<PathBuf>::new();
+    for entry in WalkDir::new(root).follow_links(false).filter_entry(should_descend) {
+        let entry = entry.with_context(|| format!("walking source tree {}", root.display()))?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        if entry.path().extension().and_then(|value| value.to_str())
+            .is_some_and(|extension| EXTENSIONS.contains(&extension))
+        {
+            let metadata = entry.metadata().with_context(|| format!("stat {}", entry.path().display()))?;
+            if metadata.len() > MAX_SOURCE_BYTES {
+                bail!("source file {} exceeds {} byte scan limit", entry.path().display(), MAX_SOURCE_BYTES);
+            }
+            paths.push(entry.into_path());
+        }
+    }
+    paths.sort();
 
-    let results: Result<Vec<(usize, Vec<Finding>)>> = paths
+    let results: Result<Vec<(usize, u64, Vec<Finding>)>> = paths
         .par_iter()
         .map(|path| {
             let source = fs::read_to_string(path)
                 .with_context(|| format!("reading source file {}", path.display()))?;
-            Ok((source.lines().count(), scan_source(path, &source)))
+            let bytes = source.len() as u64;
+            Ok((source.lines().count(), bytes, scan_source(path, &source)))
         })
         .collect();
 
     let results = results?;
     let files_scanned = results.len();
-    let total_lines: usize = results.iter().map(|(lines, _)| *lines).sum();
+    let total_lines: usize = results.iter().map(|(lines, _, _)| *lines).sum();
+    let bytes_scanned = results.iter().map(|(_, bytes, _)| *bytes).sum();
     let mut findings: Vec<Finding> = results
         .into_iter()
-        .flat_map(|(_, file_findings)| file_findings)
+        .flat_map(|(_, _, file_findings)| file_findings)
         .collect();
-
-    findings.sort_by(|left, right| {
-        left.path
-            .cmp(&right.path)
-            .then(left.line.cmp(&right.line))
-            .then(left.detector.cmp(right.detector))
-    });
+    findings.sort_by(|left, right| left.path.cmp(&right.path)
+        .then(left.line.cmp(&right.line))
+        .then(left.detector.cmp(right.detector)));
 
     let weighted: f64 = findings.iter().map(|finding| finding.weight).sum();
     let denominator = (total_lines.max(1) as f64 / 100.0).max(1.0);
     let score = (weighted / denominator).clamp(0.0, 100.0);
-
-    Ok(ScanReport {
-        files_scanned,
-        findings,
-        score,
-    })
+    Ok(ScanReport { files_scanned, bytes_scanned, findings, score })
 }
 
 fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
     let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
-    source
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let trimmed = line.trim();
-            let is_stub = match extension {
-                "rs" => ["todo!()", "todo!(", "unimplemented!("]
-                    .iter()
-                    .any(|needle| trimmed.contains(needle)),
-                "py" => {
-                    trimmed == "pass" || trimmed.starts_with("raise NotImplementedError")
-                }
-                _ => {
-                    trimmed.contains("TODO_IMPLEMENT_ME")
-                        || trimmed.contains("NOT_IMPLEMENTED")
-                }
-            };
-
-            is_stub.then_some(Finding {
-                path: path.display().to_string(),
-                line: index + 1,
-                detector: "stub",
-                message: "Potential unfinished implementation marker".into(),
-                weight: 3.0,
-            })
+    source.lines().enumerate().filter_map(|(index, line)| {
+        let trimmed = line.trim();
+        let is_stub = match extension {
+            "rs" => ["todo!()", "todo!(", "unimplemented!("].iter().any(|needle| trimmed.contains(needle)),
+            "py" => trimmed == "pass" || trimmed.starts_with("raise NotImplementedError"),
+            _ => trimmed.contains("TODO_IMPLEMENT_ME") || trimmed.contains("NOT_IMPLEMENTED"),
+        };
+        is_stub.then_some(Finding {
+            path: path.display().to_string(),
+            line: index + 1,
+            detector: "stub",
+            message: "Potential unfinished implementation marker".into(),
+            weight: 3.0,
         })
-        .collect()
+    }).collect()
 }
 
 #[cfg(test)]
@@ -142,16 +127,14 @@ mod tests {
 
     #[test]
     fn clean_source_has_no_stub_findings() {
-        let findings = scan_source(
-            Path::new("sample.rs"),
-            "fn add(left: i32, right: i32) -> i32 { left + right }",
-        );
+        let findings = scan_source(Path::new("sample.rs"), "fn add(a: i32, b: i32) -> i32 { a + b }");
         assert!(findings.is_empty());
     }
 
     #[test]
-    fn directory_filter_excludes_build_outputs() {
-        let path = Path::new("target");
-        assert!(EXCLUDED_DIRS.contains(&path.file_name().unwrap().to_str().unwrap()));
+    fn generated_directories_are_excluded() {
+        for name in EXCLUDED_DIRS {
+            assert!(!should_descend(&DirEntry::from_path_for_test(name)));
+        }
     }
 }
