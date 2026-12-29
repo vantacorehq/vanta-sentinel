@@ -123,9 +123,10 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
         }
 
         // These are deliberately narrow source-pattern checks, not proof of exploitability.
-        if lower.contains("danger_accept_invalid_certs(true)")
-            || lower.contains("verify=false")
-            || lower.contains("cert_none")
+        let compact = lower.chars().filter(|character| !character.is_whitespace()).collect::<String>();
+        if compact.contains("danger_accept_invalid_certs(true)")
+            || compact.contains("verify=false")
+            || compact.contains("cert_none")
         {
             push("tls-verification-disabled", "TLS certificate verification appears disabled", 8.0);
         }
