@@ -35,7 +35,7 @@ cargo run -- watch --events-output process-events.vsnap -- command arg1
 
 ## Security and implementation status
 
-The initial VSnap v1 container validates its magic, version, exact payload length, CRC32C, and SHA-256 digest. CRC32C detects accidental corruption; SHA-256 identifies payload content but does not authenticate its origin. Signed attestations and key management are separate implementation work.
+The VSnap v1 container writes evidence through a temporary file and rename, then validates its magic, version, exact payload length, CRC32C, and SHA-256 digest on read. CRC32C detects accidental corruption; SHA-256 identifies payload content but does not authenticate its origin. Signed attestations and key management are separate implementation work.
 
 The scanner applies configured directory/file-name exclusions from `sentinel.toml` and implements narrow source-pattern detectors for unfinished markers, disabled TLS verification, potentially dynamic process-command construction, and possible hardcoded secrets. These are triage signals, not proof of exploitability or a substitute for language-aware analysis. The score is an initial heuristic, not a calibrated measure of software quality. Wrapper, fake-test, and duplicate-comment detectors remain unimplemented.
 
