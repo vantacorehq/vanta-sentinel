@@ -8,7 +8,7 @@ name = "vanta-sentinel"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.79"
-description = "Source-to-runtime security, software provenance, verifiable evidence, and incident reconstruction."
+description = "Source analysis, runtime monitoring, integrity-checked evidence, and incident reconstruction."
 license = "Apache-2.0"
 repository = "https://github.com/vantacorehq/vanta-sentinel"
 
