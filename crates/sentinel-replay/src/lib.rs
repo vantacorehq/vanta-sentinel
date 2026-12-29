@@ -97,8 +97,8 @@ pub fn replay(snapshot: &Path) -> Result<()> {
     if value["replay_class"] != "output-observation-only" { bail!("unsupported replay class"); }
     println!("Captured command: {}", value["argv"]);
     println!("Exit code: {}", value["status_code"]);
-    println!("--- stdout ---\\n{}", value["stdout"].as_str().unwrap_or_default());
-    println!("--- stderr ---\\n{}", value["stderr"].as_str().unwrap_or_default());
+    println!("--- stdout ---\n{}", value["stdout"].as_str().unwrap_or_default());
+    println!("--- stderr ---\n{}", value["stderr"].as_str().unwrap_or_default());
     if value["stdout_truncated"] == true || value["stderr_truncated"] == true {
         eprintln!("Capture truncated: stdout={} bytes, stderr={} bytes",
             value["stdout_total_bytes"], value["stderr_total_bytes"]);
