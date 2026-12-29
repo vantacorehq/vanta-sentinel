@@ -102,7 +102,7 @@ fn start_path_monitor(
 }
 
 fn push_event(events: &mut Vec<Event>, process_id: u32, kind: EventKind, subject: String, detail: String) {
-    if events.len() < MAX_WATCH_EVENTS {
+    if events.len() < MAX_WATCH_EVENTS - 1 {
         events.push(Event {
             sequence: events.len() as u64,
             timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
@@ -110,6 +110,15 @@ fn push_event(events: &mut Vec<Event>, process_id: u32, kind: EventKind, subject
             kind,
             subject,
             detail,
+        });
+    } else if events.len() == MAX_WATCH_EVENTS - 1 {
+        events.push(Event {
+            sequence: events.len() as u64,
+            timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
+            process_id,
+            kind: EventKind::CaptureGap,
+            subject: "filesystem-monitor".into(),
+            detail: "event_limit_reached".into(),
         });
     }
 }
@@ -138,7 +147,7 @@ fn drain_filesystem_events(
                         push_event(
                             events,
                             process_id,
-                            EventKind::FileWrite,
+                            EventKind::FileChange,
                             path.display().to_string(),
                             format!("filesystem_change={:?}", event.kind),
                         );
@@ -300,7 +309,7 @@ mod tests {
         let payload = snapshot::read_payload(&evidence_path).unwrap();
         let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         assert!(evidence["events"].as_array().unwrap().iter()
-            .any(|event| event["kind"] == "file_write"
+            .any(|event| event["kind"] == "file_change"
                 && event["subject"].as_str().is_some_and(|path| path.ends_with("credential-file"))));
         let _ = std::fs::remove_dir_all(root);
     }
