@@ -16,6 +16,8 @@ struct CaptureEnvelope {
     captured_unix_ns: u128,
     argv: Vec<String>,
     status_code: Option<i32>,
+    success: bool,
+    status_debug: String,
     stdout: String,
     stderr: String,
     stdout_total_bytes: u64,
@@ -134,6 +136,8 @@ pub fn record_with_policy(
         captured_unix_ns: start,
         argv: redact_argv(command),
         status_code: status.code(),
+        success: status.success(),
+        status_debug: format!("{status:?}"),
         stdout,
         stderr,
         stdout_total_bytes,
@@ -156,7 +160,7 @@ pub fn replay(snapshot: &Path) -> Result<()> {
     let value: serde_json::Value = serde_json::from_slice(&payload)?;
     if value["replay_class"] == "output-observation-only" {
         println!("Captured command: {}", value["argv"]);
-        println!("Exit code: {}", value["status_code"]);
+        println!("Exit code: {}  success={}  status={}", value["status_code"], value["success"], value["status_debug"]);
         println!("--- stdout ---\n{}", value["stdout"].as_str().unwrap_or_default());
         println!("--- stderr ---\n{}", value["stderr"].as_str().unwrap_or_default());
         if value["stdout_truncated"] == true || value["stderr_truncated"] == true {
@@ -255,6 +259,7 @@ mod tests {
         let payload = sentinel_core::snapshot::read_payload(&path).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         assert_eq!(value["replay_class"], "output-observation-only");
+        assert_eq!(value["success"], true);
         assert_eq!(value["environment_redacted"], true);
         assert!(value["environment"].is_null());
         assert!(value["stdout_total_bytes"].as_u64().is_some());
