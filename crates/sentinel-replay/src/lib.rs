@@ -121,6 +121,12 @@ mod tests {
     }
 
     #[test]
+    fn record_rejects_zero_snapshot_limit_before_spawning() {
+        let result = record_with_limit(Path::new("unused.vsnap"), &["not-started".into()], 0);
+        assert!(result.unwrap_err().to_string().contains("greater than zero"));
+    }
+
+    #[test]
     fn capture_preserves_small_streams() {
         let (captured, total, truncated) = read_capture(&b"sentinel"[..], MAX_CAPTURE_STREAM_BYTES).unwrap();
         assert_eq!(captured, "sentinel");
