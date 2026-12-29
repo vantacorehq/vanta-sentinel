@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/sentinel-core", "crates/sentinel-scan", "crates/sentinel-watch", "crates/sentinel-replay"]
+default-members = ["."]
+
+[package]
+name = "vanta-sentinel"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.79"
+description = "Source-to-runtime security, software provenance, verifiable evidence, and incident reconstruction."
+license = "Apache-2.0"
+repository = "https://github.com/vantacorehq/vanta-sentinel"
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+clap = { version = "4.5", features = ["derive"] }
+sentinel-core = { path = "crates/sentinel-core" }
+sentinel-scan = { path = "crates/sentinel-scan" }
+sentinel-watch = { path = "crates/sentinel-watch" }
+sentinel-replay = { path = "crates/sentinel-replay" }
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+crc32c = "0.6"
+sha2 = "0.10"
+walkdir = "2"
+rayon = "1.10"
