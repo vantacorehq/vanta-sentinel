@@ -263,6 +263,49 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore]
+    fn child_sleep_helper() {
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    #[test]
+    fn records_sensitive_path_change_notifications() {
+        let root = std::env::temp_dir().join(format!("sentinel-monitor-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let evidence_path = root.join("events.vsnap");
+        let changed_file = root.join("credential-file");
+        let writer_path = changed_file.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            std::fs::write(writer_path, b"changed").unwrap();
+        });
+
+        let executable = std::env::current_exe().unwrap();
+        let command = vec![
+            executable.to_string_lossy().into_owned(),
+            "--ignored".into(),
+            "--exact".into(),
+            "tests::child_sleep_helper".into(),
+            "--nocapture".into(),
+        ];
+        watch(
+            &command,
+            false,
+            Some(&evidence_path),
+            Some(Duration::from_secs(5)),
+            &[root.clone()],
+        ).unwrap();
+        writer.join().unwrap();
+
+        let payload = snapshot::read_payload(&evidence_path).unwrap();
+        let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert!(evidence["events"].as_array().unwrap().iter()
+            .any(|event| event["kind"] == "file_write"
+                && event["subject"].as_str().is_some_and(|path| path.ends_with("credential-file"))));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn matches_exact_sensitive_files_and_nested_directory_events() {
         let file = WatchTarget { path: PathBuf::from("/workspace/.env"), recursive: false };
         let directory = WatchTarget { path: PathBuf::from("/workspace/.ssh"), recursive: true };
