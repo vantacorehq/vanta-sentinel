@@ -229,6 +229,7 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
         let trimmed = line.trim();
         let code_trimmed = code_line.trim();
         let lower = trimmed.to_ascii_lowercase();
+        let lower_code = code_trimmed.to_ascii_lowercase();
         let mut push = |detector: &'static str, message: &'static str, weight: f64| {
             findings.push(Finding {
                 path: path.display().to_string(),
@@ -256,7 +257,7 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
         }
 
         // These are deliberately narrow source-pattern checks, not proof of exploitability.
-        let compact = lower.chars().filter(|character| !character.is_whitespace()).collect::<String>();
+        let compact = lower_code.chars().filter(|character| !character.is_whitespace()).collect::<String>();
         if compact.contains("danger_accept_invalid_certs(true)")
             || compact.contains("verify=false")
             || compact.contains("cert_none")
@@ -264,15 +265,15 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
             push("tls-verification-disabled", "TLS certificate verification appears disabled", 8.0);
         }
 
-        if (lower.contains("command::new") || lower.contains("popen(") || lower.contains("os.system("))
-            && (lower.contains("format!(") || lower.contains("format(") || lower.contains("+ user"))
+        if (lower_code.contains("command::new") || lower_code.contains("popen(") || lower_code.contains("os.system("))
+            && (lower_code.contains("format!(") || lower_code.contains("format(") || lower_code.contains("+ user"))
         {
             push("shell-command-construction", "Shell/process command may be built from dynamic input", 6.0);
         }
 
         let assignment = lower.split_once('=').map(|(_, value)| value.trim());
         let sensitive_name = ["password", "passwd", "secret", "api_key", "apikey", "access_token"]
-            .iter().any(|name| lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .iter().any(|name| lower_code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                 .any(|part| part == *name));
         if sensitive_name {
             if let Some(value) = assignment {
