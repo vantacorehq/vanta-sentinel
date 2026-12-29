@@ -29,7 +29,7 @@ const EXTENSIONS: &[&str] = &[
     "rs", "py", "c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx",
     "zig", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs",
     "go", "hs", "lhs", "java", "kt", "kts", "swift", "cs", "rb",
-    "php", "sh", "bash", "lua", "scala",
+    "php", "sh", "bash", "lua", "scala", "asm", "s", "S", "cu", "cuh",
 ];
 const EXCLUDED_DIRS: &[&str] = &[
     ".git", "target", "node_modules", "vendor", "build", "dist",
@@ -122,7 +122,7 @@ fn code_only(source: &str, extension: &str) -> String {
     let mut triple = false;
     let mut raw_hashes: Option<usize> = None;
     let mut block_comment = false;
-    let hash_comments = matches!(extension, "py" | "rb" | "sh" | "bash" | "yaml" | "yml");
+    let hash_comments = matches!(extension, "py" | "rb" | "sh" | "bash" | "yaml" | "yml" | "asm" | "s" | "S");
     let haskell_comments = matches!(extension, "hs" | "lhs");
     while index < chars.len() {
         let current = chars[index];
