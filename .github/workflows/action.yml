@@ -1,0 +1,22 @@
+name: Vanta Sentinel Scan
+on:
+  workflow_call:
+    inputs:
+      path:
+        required: false
+        default: .
+        type: string
+      fail-above:
+        required: false
+        default: 5
+        type: number
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - run: cargo run --release -- scan "${{ inputs.path }}" --fail-above "${{ inputs.fail-above }}"
