@@ -24,7 +24,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```bash
 cargo run -- scan .
 cargo run -- scan . --json
-cargo run -- scan . --fail-above 5
+cargo run -- scan . --fail-above 5\ncargo run -- scan . --policy sentinel.toml
 cargo run -- record --output incident.vsnap -- command arg1
 cargo run -- inspect incident.vsnap
 cargo run -- verify incident.vsnap
@@ -36,7 +36,7 @@ cargo run -- watch -- command arg1
 
 The initial VSnap v1 container validates its magic, version, exact payload length, CRC32C, and SHA-256 digest. CRC32C detects accidental corruption; SHA-256 identifies payload content but does not authenticate its origin. Signed attestations and key management are separate implementation work.
 
-The scanner currently implements narrow source-pattern detectors for unfinished markers, disabled TLS verification, potentially dynamic process-command construction, and possible hardcoded secrets. These are triage signals, not proof of exploitability or a substitute for language-aware analysis. The score is an initial heuristic, not a calibrated measure of software quality. Wrapper, fake-test, and duplicate-comment detectors remain unimplemented.
+The scanner applies configured directory/file-name exclusions from `sentinel.toml` and implements narrow source-pattern detectors for unfinished markers, disabled TLS verification, potentially dynamic process-command construction, and possible hardcoded secrets. These are triage signals, not proof of exploitability or a substitute for language-aware analysis. The score is an initial heuristic, not a calibrated measure of software quality. Wrapper, fake-test, and duplicate-comment detectors remain unimplemented.
 
 The initial `record` command captures process output and exit status. It does **not** capture kernel nondeterminism or provide deterministic re-execution. The initial watch backend supervises a child process but does not intercept filesystem or network operations. `--kill-on-leak` fails closed until a platform enforcement backend exists.
 
