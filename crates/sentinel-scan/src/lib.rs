@@ -97,21 +97,63 @@ pub fn scan_path(root: &Path) -> Result<ScanReport> {
 
 fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
     let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
-    source.lines().enumerate().filter_map(|(index, line)| {
+    let mut findings = Vec::new();
+
+    for (index, line) in source.lines().enumerate() {
         let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let mut push = |detector: &'static str, message: &'static str, weight: f64| {
+            findings.push(Finding {
+                path: path.display().to_string(),
+                line: index + 1,
+                detector,
+                message: message.into(),
+                weight,
+            });
+        };
+
         let is_stub = match extension {
-            "rs" => ["todo!()", "todo!(", "unimplemented!("].iter().any(|needle| trimmed.contains(needle)),
+            "rs" => ["todo!()", "todo!(", "unimplemented!("]
+                .iter().any(|needle| trimmed.contains(needle)),
             "py" => trimmed == "pass" || trimmed.starts_with("raise NotImplementedError"),
             _ => trimmed.contains("TODO_IMPLEMENT_ME") || trimmed.contains("NOT_IMPLEMENTED"),
         };
-        is_stub.then_some(Finding {
-            path: path.display().to_string(),
-            line: index + 1,
-            detector: "stub",
-            message: "Potential unfinished implementation marker".into(),
-            weight: 3.0,
-        })
-    }).collect()
+        if is_stub {
+            push("stub", "Potential unfinished implementation marker", 3.0);
+        }
+
+        // These are deliberately narrow source-pattern checks, not proof of exploitability.
+        if lower.contains("danger_accept_invalid_certs(true)")
+            || lower.contains("verify=false")
+            || lower.contains("cert_none")
+        {
+            push("tls-verification-disabled", "TLS certificate verification appears disabled", 8.0);
+        }
+
+        if (lower.contains("command::new") || lower.contains("popen(") || lower.contains("os.system("))
+            && (lower.contains("format!(") || lower.contains("format(") || lower.contains("+ user"))
+        {
+            push("shell-command-construction", "Shell/process command may be built from dynamic input", 6.0);
+        }
+
+        let assignment = lower.split_once('=').map(|(_, value)| value.trim());
+        let sensitive_name = ["password", "passwd", "secret", "api_key", "apikey", "access_token"]
+            .iter().any(|name| lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|part| part == *name));
+        if sensitive_name {
+            if let Some(value) = assignment {
+                let quoted = (value.starts_with('"') && value[1..].contains('"'))
+                    || (value.starts_with('\'') && value[1..].contains('\''));
+                let placeholder = ["changeme", "your_", "example", "placeholder", "xxx"]
+                    .iter().any(|marker| value.to_ascii_lowercase().contains(marker));
+                if quoted && !placeholder {
+                    push("possible-hardcoded-secret", "Sensitive variable appears assigned a string literal", 9.0);
+                }
+            }
+        }
+    }
+
+    findings
 }
 
 #[cfg(test)]
