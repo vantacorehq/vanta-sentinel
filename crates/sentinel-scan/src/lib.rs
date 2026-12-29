@@ -199,6 +199,19 @@ fn code_only(source: &str, extension: &str) -> String {
                 continue;
             }
         }
+        if extension == "rs" && current == '\'' {
+            let search_end = (index + 12).min(chars.len());
+            let has_char_closer = if next == Some('\\') {
+                chars[index + 2..search_end].iter().any(|character| *character == '\'')
+            } else {
+                chars.get(index + 2) == Some(&'\'')
+            };
+            if !has_char_closer {
+                output.push(current);
+                index += 1;
+                continue;
+            }
+        }
         if current == '"' || current == '\'' || current == '`' {
             let is_triple = current != '`'
                 && chars.get(index + 1) == Some(&current)
@@ -220,12 +233,28 @@ fn code_only(source: &str, extension: &str) -> String {
     output
 }
 
+fn python_pass_is_stub(code_lines: &[&str], index: usize) -> bool {
+    let current = code_lines[index];
+    let current_indent = current.len() - current.trim_start().len();
+    for previous in (0..index).rev() {
+        let line = code_lines[previous];
+        let trimmed = line.trim();
+        if trimmed.is_empty() { continue; }
+        let indent = line.len() - line.trim_start().len();
+        if indent >= current_indent { continue; }
+        return trimmed.starts_with("def ")
+            || trimmed.starts_with("async def ");
+    }
+    false
+}
+
 fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
     let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
     let mut findings = Vec::new();
     let code = code_only(source, extension);
+    let code_lines: Vec<&str> = code.lines().collect();
 
-    for (index, (line, code_line)) in source.lines().zip(code.lines()).enumerate() {
+    for (index, (line, code_line)) in source.lines().zip(code_lines.iter().copied()).enumerate() {
         let trimmed = line.trim();
         let code_trimmed = code_line.trim();
         let lower = trimmed.to_ascii_lowercase();
@@ -243,7 +272,8 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
         let is_stub = match extension {
             "rs" => ["todo!()", "todo!(", "unimplemented!("]
                 .iter().any(|needle| code_trimmed.contains(needle)),
-            "py" => code_trimmed == "pass" || code_trimmed.starts_with("raise NotImplementedError"),
+            "py" => (code_trimmed == "pass" && python_pass_is_stub(&code_lines, index))
+                || code_trimmed.starts_with("raise NotImplementedError"),
             "hs" | "lhs" => code_trimmed == "undefined"
                 || (code_trimmed.contains("error") && lower.contains("\"not implemented\"")),
             "go" => code_trimmed.contains("panic(") && lower.contains("\"not implemented\""),
@@ -281,7 +311,9 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
                     || (value.starts_with('\'') && value[1..].contains('\''));
                 let placeholder = ["changeme", "your_", "example", "placeholder", "xxx"]
                     .iter().any(|marker| value.to_ascii_lowercase().contains(marker));
-                if quoted && !placeholder {
+                let nonempty_literal = (value.starts_with('"') && value.get(1..).and_then(|tail| tail.find('"')).is_some_and(|end| end > 0))
+                    || (value.starts_with('\'') && value.get(1..).and_then(|tail| tail.find('\'')).is_some_and(|end| end > 0));
+                if quoted && nonempty_literal && !placeholder {
                     push("possible-hardcoded-secret", "Sensitive variable appears assigned a string literal", 9.0);
                 }
             }
@@ -294,6 +326,33 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_pass_in_exception_handlers_is_not_a_function_stub() {
+        let source = "def parse():\n    try:\n        parse_value()\n    except ValueError:\n        pass\n";
+        assert!(scan_source(Path::new("sample.py"), source).is_empty());
+    }
+
+    #[test]
+    fn python_empty_function_body_is_reported() {
+        let source = "def unfinished():\n    pass\n";
+        let findings = scan_source(Path::new("sample.py"), source);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 2);
+    }
+
+    #[test]
+    fn ignores_empty_secret_configuration_values() {
+        let findings = scan_source(Path::new("config.js"), "let apiKey = \"\";");
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn code_filter_preserves_rust_code_after_lifetimes() {
+        let source = "pub fn process<'a>(value: &'a str) { todo!() }";
+        let findings = scan_source(Path::new("sample.rs"), source);
+        assert_eq!(findings.len(), 1);
+    }
 
     #[test]
     fn ignores_stub_markers_inside_strings_and_comments() {
