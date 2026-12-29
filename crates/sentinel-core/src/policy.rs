@@ -11,7 +11,7 @@ pub struct Policy {
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct ScanPolicy { pub fail_above: Option<u8>, #[serde(default)] pub exclude: Vec<String> }
 #[derive(Debug, Clone, Deserialize, Default)]
-pub struct WatchPolicy { #[serde(default)] pub sensitive_paths: Vec<String>, #[serde(default)] pub allowed_destinations: Vec<String> }
+pub struct WatchPolicy { #[serde(default)] pub sensitive_paths: Vec<String> }
 #[derive(Debug, Clone, Deserialize)]
 pub struct CapturePolicy {
     #[serde(default = "default_redact_environment")]
