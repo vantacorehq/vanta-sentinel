@@ -345,6 +345,16 @@ mod tests {
         assert!(findings.is_empty());
     }
     #[test]
+    fn ignores_security_examples_inside_string_literals() {
+        let source = r#"
+            const tls = "session.verify = False";
+            const command = "Command::new(format!(\"{}\", user))";
+            const key = "api_key = \"example-secret\"";
+        "#;
+        assert!(scan_source(Path::new("example.rs"), source).is_empty());
+    }
+
+    #[test]
     fn detects_disabled_tls_verification() {
         let findings = scan_source(Path::new("client.py"), "session.verify = False");
         assert_eq!(findings.len(), 1);
