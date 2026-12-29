@@ -33,6 +33,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: portfolio-sentinel-reports
-          path: target/portfolio-reports/
+          path: |
+            Cargo.lock
+            target/portfolio-reports/
           if-no-files-found: warn
           retention-days: 30
