@@ -28,7 +28,11 @@ struct CaptureEnvelope {
 }
 
 fn redact_argv(command: &[String]) -> Vec<String> {
-    let sensitive = ["password", "passwd", "secret", "token", "api-key", "api_key", "access-key"];
+    let sensitive = [
+        "password", "passwd", "secret", "secret-key", "private-key",
+        "token", "access-token", "access_token", "auth-token", "auth_token",
+        "api-key", "api_key", "access-key",
+    ];
     let mut redact_next = false;
     let mut redacted = Vec::with_capacity(command.len());
     for argument in command {
