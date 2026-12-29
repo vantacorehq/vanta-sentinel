@@ -234,6 +234,19 @@ mod tests {
     }
 
     #[test]
+    fn scan_honors_configured_directory_exclusions() {
+        let root = std::env::temp_dir().join(format!("sentinel-exclude-{}", std::process::id()));
+        let ignored = root.join("private-generated");
+        fs::create_dir_all(&ignored).unwrap();
+        fs::write(ignored.join("ignored.rs"), "fn ignored() { todo!() }").unwrap();
+        fs::write(root.join("visible.rs"), "fn visible() {}").unwrap();
+        let report = scan_path_with_excludes(&root, &["private-generated".to_string()]).unwrap();
+        assert_eq!(report.files_scanned, 1);
+        assert!(report.findings.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn rejects_oversized_source_before_reading() {
         let root = std::env::temp_dir().join(format!("sentinel-large-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
