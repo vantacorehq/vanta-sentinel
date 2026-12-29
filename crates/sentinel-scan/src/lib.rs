@@ -243,9 +243,12 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
             "rs" => ["todo!()", "todo!(", "unimplemented!("]
                 .iter().any(|needle| code_trimmed.contains(needle)),
             "py" => code_trimmed == "pass" || code_trimmed.starts_with("raise NotImplementedError"),
-            "hs" | "lhs" => code_trimmed == "undefined" || code_trimmed.contains("error \"not implemented\""),
-            "go" => code_trimmed.contains("panic(\"not implemented\")"),
-            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => code_trimmed.contains("throw new Error(\"not implemented\")"),
+            "hs" | "lhs" => code_trimmed == "undefined"
+                || (code_trimmed.contains("error") && lower.contains("\"not implemented\"")),
+            "go" => code_trimmed.contains("panic(") && lower.contains("\"not implemented\""),
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => {
+                code_trimmed.contains("throw new Error(") && lower.contains("\"not implemented\"")
+            },
             _ => code_trimmed.contains("TODO_IMPLEMENT_ME") || code_trimmed.contains("NOT_IMPLEMENTED"),
         };
         if is_stub {
