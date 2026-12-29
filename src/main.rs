@@ -41,6 +41,9 @@ enum Command {
         /// Terminate the child if it exceeds this wall-clock limit.
         #[arg(long)]
         timeout_ms: Option<u64>,
+        /// Load sensitive-path monitoring rules from a TOML policy.
+        #[arg(long)]
+        policy: Option<PathBuf>,
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
@@ -74,12 +77,17 @@ fn main() -> Result<()> {
             sentinel_replay::record_with_policy(&output, &command, limit, redact_environment)?;
         }
         Command::Replay { snapshot } => sentinel_replay::replay(&snapshot)?,
-        Command::Watch { kill_on_leak, events_output, timeout_ms, command } => {
+        Command::Watch { kill_on_leak, events_output, timeout_ms, policy, command } => {
+            let policy = policy.as_deref().map(Policy::load).transpose()?;
+            let sensitive_paths: Vec<PathBuf> = policy.as_ref()
+                .map(|value| value.watch.sensitive_paths.iter().map(PathBuf::from).collect())
+                .unwrap_or_default();
             sentinel_watch::watch(
                 &command,
                 kill_on_leak,
                 events_output.as_deref(),
                 timeout_ms.map(std::time::Duration::from_millis),
+                &sensitive_paths,
             )?;
         }
     }
