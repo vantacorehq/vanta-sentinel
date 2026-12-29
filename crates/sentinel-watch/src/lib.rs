@@ -59,7 +59,7 @@ fn watch_root(path: &Path) -> Result<PathBuf> {
 }
 
 fn target_matches(target: &WatchTarget, path: &Path) -> bool {
-    path == target.path || (target.recursive && path.starts_with(&target.path))
+    path == target.path.as_path() || (target.recursive && path.starts_with(&target.path))
 }
 
 type FsReceiver = Receiver<notify::Result<notify::Event>>;
