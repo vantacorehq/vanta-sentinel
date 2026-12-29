@@ -106,6 +106,15 @@ mod tests {
     }
 
     #[test]
+    fn atomically_replaces_existing_snapshot() {
+        let path = temp_path("replace");
+        write(&path, b"old").unwrap();
+        write(&path, b"new evidence").unwrap();
+        assert_eq!(read_payload(&path).unwrap(), b"new evidence");
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn rejects_truncated_header() {
         let path = temp_path("truncated");
         fs::write(&path, b"VSNAP").unwrap();
