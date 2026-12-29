@@ -52,7 +52,7 @@ pub fn scan_path(root: &Path) -> Result<ScanReport> {
 
 pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> Result<ScanReport> {
     let mut paths = Vec::<PathBuf>::new();
-    for entry in WalkDir::new(root).follow_links(false)
+    for entry in WalkDir::new(root).follow_links(false).into_iter()
         .filter_entry(|entry| should_descend(entry, configured_excludes)) {
         let entry = entry.with_context(|| format!("walking source tree {}", root.display()))?;
         if !entry.file_type().is_file() {
@@ -199,7 +199,7 @@ fn code_only(source: &str, extension: &str) -> String {
                 continue;
             }
         }
-        if (current == '"' || current == '\'' || current == '`') {
+        if current == '"' || current == '\'' || current == '`' {
             let is_triple = current != '`'
                 && chars.get(index + 1) == Some(&current)
                 && chars.get(index + 2) == Some(&current);
