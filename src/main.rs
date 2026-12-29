@@ -24,7 +24,15 @@ enum Command {
     Verify { snapshot: PathBuf },
     Record { #[arg(long)] output: PathBuf, #[arg(last = true, required = true)] command: Vec<String> },
     Replay { snapshot: PathBuf },
-    Watch { #[arg(long)] kill_on_leak: bool, #[arg(last = true, required = true)] command: Vec<String> },
+    Watch {
+        #[arg(long)]
+        kill_on_leak: bool,
+        /// Write integrity-protected process start/exit evidence.
+        #[arg(long)]
+        events_output: Option<PathBuf>,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -46,7 +54,7 @@ fn main() -> Result<()> {
         Command::Verify { snapshot } => { sentinel_core::snapshot::verify(&snapshot)?; println!("snapshot integrity: valid"); }
         Command::Record { output, command } => sentinel_replay::record(&output, &command)?,
         Command::Replay { snapshot } => sentinel_replay::replay(&snapshot)?,
-        Command::Watch { kill_on_leak, command } => sentinel_watch::watch(&command, kill_on_leak)?,
+        Command::Watch { kill_on_leak, events_output, command } => sentinel_watch::watch(&command, kill_on_leak, events_output.as_deref())?,
     }
     Ok(())
 }
