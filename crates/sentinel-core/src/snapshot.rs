@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write, path::Path};
+use std::{fs, io::{Read, Write}, path::Path};
 use crate::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 
 const HEADER_LEN: usize = 54;
@@ -29,33 +29,21 @@ pub fn write(path: &Path, payload: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub fn inspect(path: &Path) -> Result<SnapshotInfo> {
-    let metadata = fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
-    ensure!(
-        metadata.len() >= HEADER_LEN as u64,
-        "snapshot header is truncated"
-    );
-    ensure!(
-        metadata.len() <= HEADER_LEN as u64 + MAX_PAYLOAD_LEN,
-        "snapshot exceeds configured maximum size"
-    );
-
-    let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+fn load_verified(path: &Path) -> Result<(SnapshotInfo, Vec<u8>)> {
+    let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let limit = HEADER_LEN as u64 + MAX_PAYLOAD_LEN;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", path.display()))?;
+    ensure!(bytes.len() as u64 <= limit, "snapshot exceeds configured maximum size");
+    ensure!(bytes.len() >= HEADER_LEN, "snapshot header is truncated");
     ensure!(&bytes[..8] == SNAPSHOT_MAGIC, "invalid snapshot magic");
 
     let version = u16::from_le_bytes(bytes[8..10].try_into()?);
-    ensure!(
-        version == SNAPSHOT_VERSION,
-        "unsupported snapshot version {version}"
-    );
-
+    ensure!(version == SNAPSHOT_VERSION, "unsupported snapshot version {version}");
     let payload_len = u64::from_le_bytes(bytes[10..18].try_into()?);
-    ensure!(
-        payload_len <= MAX_PAYLOAD_LEN,
-        "snapshot payload exceeds configured maximum"
-    );
-    let expected_len = usize::try_from(payload_len)
-        .context("payload length exceeds address space")?;
+    ensure!(payload_len <= MAX_PAYLOAD_LEN, "snapshot payload exceeds configured maximum");
+    let expected_len = usize::try_from(payload_len).context("payload length exceeds address space")?;
     ensure!(
         bytes.len() == HEADER_LEN.checked_add(expected_len).context("length overflow")?,
         "snapshot length mismatch"
@@ -64,15 +52,19 @@ pub fn inspect(path: &Path) -> Result<SnapshotInfo> {
     let payload = &bytes[HEADER_LEN..];
     let expected_crc = u32::from_le_bytes(bytes[18..22].try_into()?);
     ensure!(crc32c::crc32c(payload) == expected_crc, "CRC32C mismatch");
-
     let digest = Sha256::digest(payload);
     ensure!(&digest[..] == &bytes[22..54], "SHA-256 mismatch");
 
-    Ok(SnapshotInfo {
+    let info = SnapshotInfo {
         version,
         payload_len,
         payload_sha256: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
-    })
+    };
+    Ok((info, bytes))
+}
+
+pub fn inspect(path: &Path) -> Result<SnapshotInfo> {
+    load_verified(path).map(|(info, _)| info)
 }
 
 pub fn verify(path: &Path) -> Result<()> {
@@ -80,8 +72,8 @@ pub fn verify(path: &Path) -> Result<()> {
 }
 
 pub fn read_payload(path: &Path) -> Result<Vec<u8>> {
-    inspect(path)?;
-    Ok(fs::read(path)?[HEADER_LEN..].to_vec())
+    let (_, bytes) = load_verified(path)?;
+    Ok(bytes[HEADER_LEN..].to_vec())
 }
 
 #[cfg(test)]
