@@ -228,11 +228,11 @@ mod tests {
         assert_eq!(
             redact_argv(&args),
             vec![
-                "worker",
-                "--api-key",
-                "<redacted>",
-                "--mode=fast",
-                "--token=<redacted>",
+                "worker".to_string(),
+                "--api-key".to_string(),
+                "<redacted>".to_string(),
+                "--mode=fast".to_string(),
+                "--token=<redacted>".to_string(),
             ]
         );
     }
