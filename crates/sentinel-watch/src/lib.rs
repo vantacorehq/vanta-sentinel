@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::{
     path::Path,
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use sentinel_core::{
     event::{Event, EventKind},
@@ -20,7 +20,7 @@ struct ProcessEvidence {
 
 /// Portable child-process supervision with optional integrity-protected lifecycle evidence.
 /// This backend does not claim OS-level file or network interception.
-pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path>) -> Result<()> {
+pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path>, timeout: Option<Duration>) -> Result<()> {
     let (program, args) = command.split_first().context("missing child command")?;
     if kill_on_leak {
         bail!("--kill-on-leak requires a platform enforcement backend; refusing an unenforced run");
@@ -41,7 +41,18 @@ pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path
         detail: format!("argv_count={}", command.len()),
     };
 
-    let status = child.wait().with_context(|| format!("waiting for {program}"))?;
+    let deadline = timeout.map(|duration| Instant::now() + duration);
+    let (status, timed_out) = loop {
+        if let Some(status) = child.try_wait().with_context(|| format!("polling {program}"))? {
+            break (status, false);
+        }
+        if deadline.is_some_and(|limit| Instant::now() >= limit) {
+            child.kill().with_context(|| format!("terminating timed-out process {program}"))?;
+            let status = child.wait().with_context(|| format!("reaping timed-out process {program}"))?;
+            break (status, true);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     let finished = timestamp_ns()?;
     let exit_event = Event {
         sequence: 1,
@@ -49,7 +60,7 @@ pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path
         process_id,
         kind: EventKind::ProcessExit,
         subject: program.clone(),
-        detail: format!("success={} code={:?}", status.success(), status.code()),
+        detail: format!("success={} code={:?} timed_out={timed_out}", status.success(), status.code()),
     };
 
     if let Some(path) = evidence_path {
@@ -62,6 +73,9 @@ pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path
         snapshot::write(path, &serde_json::to_vec(&evidence)?)?;
     }
 
+    if timed_out {
+        bail!("child process exceeded its supervision timeout and was terminated");
+    }
     if !status.success() {
         bail!("child process exited with {status}");
     }
@@ -81,7 +95,7 @@ mod tests {
         let executable = std::env::current_exe().unwrap();
         let path = std::env::temp_dir().join(format!("sentinel-watch-{}.vsnap", std::process::id()));
         let command = vec![executable.to_string_lossy().into_owned(), "--list".into()];
-        watch(&command, false, Some(&path)).unwrap();
+        watch(&command, false, Some(&path), Some(Duration::from_secs(10))).unwrap();
 
         let payload = snapshot::read_payload(&path).unwrap();
         let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
@@ -93,7 +107,7 @@ mod tests {
 
     #[test]
     fn refuses_unavailable_enforcement() {
-        let result = watch(&["not-started".into()], true, None);
+        let result = watch(&["not-started".into()], true, None, None);
         assert!(result.unwrap_err().to_string().contains("platform enforcement backend"));
     }
 }
