@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use std::{
+    collections::BTreeMap,
     io::Read,
     path::Path,
     process::{Command, Stdio},
@@ -21,6 +22,8 @@ struct CaptureEnvelope<'a> {
     stderr_total_bytes: u64,
     stdout_truncated: bool,
     stderr_truncated: bool,
+    environment: Option<BTreeMap<String, String>>,
+    environment_redacted: bool,
     replay_class: &'static str,
 }
 
@@ -41,10 +44,19 @@ fn read_capture<R: Read>(mut reader: R, limit: usize) -> Result<(String, u64, bo
 }
 
 pub fn record(output: &Path, command: &[String]) -> Result<()> {
-    record_with_limit(output, command, MAX_CAPTURE_STREAM_BYTES as u64 * 2)
+    record_with_policy(output, command, MAX_CAPTURE_STREAM_BYTES as u64 * 2, true)
 }
 
 pub fn record_with_limit(output: &Path, command: &[String], max_snapshot_bytes: u64) -> Result<()> {
+    record_with_policy(output, command, max_snapshot_bytes, true)
+}
+
+pub fn record_with_policy(
+    output: &Path,
+    command: &[String],
+    max_snapshot_bytes: u64,
+    redact_environment: bool,
+) -> Result<()> {
     anyhow::ensure!(max_snapshot_bytes > 0, "snapshot capture limit must be greater than zero");
     anyhow::ensure!(max_snapshot_bytes <= 64 * 1024 * 1024, "snapshot capture limit exceeds VSnap maximum");
     let stream_limit = usize::try_from(max_snapshot_bytes / 2)
@@ -71,6 +83,18 @@ pub fn record_with_limit(output: &Path, command: &[String], max_snapshot_bytes: 
     let (stderr, stderr_total_bytes, stderr_truncated) = stderr_reader
         .join().map_err(|_| anyhow::anyhow!("stderr capture thread panicked"))??;
 
+    let environment = if redact_environment {
+        None
+    } else {
+        let mut values = BTreeMap::new();
+        let mut total = 0usize;
+        for (key, value) in std::env::vars() {
+            total = total.saturating_add(key.len()).saturating_add(value.len());
+            anyhow::ensure!(total <= 1024 * 1024, "captured environment exceeds 1 MiB limit");
+            values.insert(key, value);
+        }
+        Some(values)
+    };
     let envelope = CaptureEnvelope {
         format: "vanta-sentinel-process-observation-v1",
         captured_unix_ns: start,
@@ -82,6 +106,8 @@ pub fn record_with_limit(output: &Path, command: &[String], max_snapshot_bytes: 
         stderr_total_bytes,
         stdout_truncated,
         stderr_truncated,
+        environment,
+        environment_redacted: redact_environment,
         replay_class: "output-observation-only",
     };
     let payload = serde_json::to_vec(&envelope)?;
@@ -129,6 +155,8 @@ mod tests {
         let payload = sentinel_core::snapshot::read_payload(&path).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         assert_eq!(value["replay_class"], "output-observation-only");
+        assert_eq!(value["environment_redacted"], true);
+        assert!(value["environment"].is_null());
         assert!(value["stdout_total_bytes"].as_u64().is_some());
         assert!(value["stderr_total_bytes"].as_u64().is_some());
         let _ = std::fs::remove_file(path);
