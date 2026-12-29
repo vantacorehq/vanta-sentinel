@@ -33,6 +33,19 @@ cargo run -- replay incident.vsnap
 cargo run -- watch --events-output process-events.vsnap --timeout-ms 30000 --policy sentinel.toml -- command arg1
 ```
 
+## Portfolio self-audit
+
+The repository includes a reproducible dogfooding gate for the complete 29-repository VantaCoreHQ portfolio:
+
+```bash
+cargo build --release -p vanta-sentinel
+bash scripts/portfolio-dogfood.sh
+```
+
+The runner checks out every repository at its current default-branch head, scans supported source files with the same Sentinel binary, writes one JSON report per repository, and fails unless every report contains zero findings and a 0.00% heuristic Slop Score. GitHub Actions runs this gate on relevant Sentinel changes and on a daily schedule; reports are retained as an artifact.
+
+The score is a source-pattern triage metric, not proof that a repository is free of defects. Language-specific analysis coverage and detector limitations remain explicit; a clean score does not replace compilation, tests, fuzzing, formal verification, or manual review.
+
 ## Security and implementation status
 
 The VSnap v1 container writes evidence through a temporary file and rename, then validates its magic, version, exact payload length, CRC32C, and SHA-256 digest on read. CRC32C detects accidental corruption; SHA-256 identifies payload content but does not authenticate its origin. Signed attestations and key management are separate implementation work.
