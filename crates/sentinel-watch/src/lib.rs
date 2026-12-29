@@ -6,7 +6,7 @@ use std::{
     process::Command,
     sync::{
         atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver, SyncSender, TrySendError},
+        mpsc::{self, Receiver, TrySendError},
         Arc,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -40,10 +40,10 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
     }
 }
 
-fn watch_root(path: &Path) -> Result<(PathBuf, bool)> {
+fn watch_root(path: &Path) -> Result<PathBuf> {
     let absolute = absolute_path(path)?;
     if absolute.is_dir() {
-        return Ok((absolute, true));
+        return Ok(absolute);
     }
     let mut root = absolute.clone();
     while !root.exists() {
@@ -55,7 +55,7 @@ fn watch_root(path: &Path) -> Result<(PathBuf, bool)> {
     if root.as_os_str().is_empty() {
         root = std::env::current_dir()?;
     }
-    Ok((root, false))
+    Ok(root)
 }
 
 fn target_matches(target: &WatchTarget, path: &Path) -> bool {
@@ -84,9 +84,9 @@ fn start_path_monitor(
     for path in paths {
         let absolute = absolute_path(path)?;
         let recursive = absolute.is_dir() || !absolute.exists();
-        let (root, _) = watch_root(&absolute)?;
-        if let Some((_, watch_recursive)) = roots.iter_mut().find(|(existing, _)| existing == &root) {
-            *watch_recursive |= recursive;
+        let root = watch_root(&absolute)?;
+        if let Some(index) = roots.iter().position(|(existing, _)| existing == &root) {
+            roots[index].1 |= recursive;
         } else {
             roots.push((root, recursive));
         }
