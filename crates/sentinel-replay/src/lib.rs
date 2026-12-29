@@ -122,17 +122,41 @@ pub fn record_with_policy(
 pub fn replay(snapshot: &Path) -> Result<()> {
     let payload = sentinel_core::snapshot::read_payload(snapshot)?;
     let value: serde_json::Value = serde_json::from_slice(&payload)?;
-    if value["replay_class"] != "output-observation-only" { bail!("unsupported replay class"); }
-    println!("Captured command: {}", value["argv"]);
-    println!("Exit code: {}", value["status_code"]);
-    println!("--- stdout ---\n{}", value["stdout"].as_str().unwrap_or_default());
-    println!("--- stderr ---\n{}", value["stderr"].as_str().unwrap_or_default());
-    if value["stdout_truncated"] == true || value["stderr_truncated"] == true {
-        eprintln!("Capture truncated: stdout={} bytes, stderr={} bytes",
-            value["stdout_total_bytes"], value["stderr_total_bytes"]);
+    if value["replay_class"] == "output-observation-only" {
+        println!("Captured command: {}", value["argv"]);
+        println!("Exit code: {}", value["status_code"]);
+        println!("--- stdout ---\\n{}", value["stdout"].as_str().unwrap_or_default());
+        println!("--- stderr ---\\n{}", value["stderr"].as_str().unwrap_or_default());
+        if value["stdout_truncated"] == true || value["stderr_truncated"] == true {
+            eprintln!("Capture truncated: stdout={} bytes, stderr={} bytes",
+                value["stdout_total_bytes"], value["stderr_total_bytes"]);
+        }
+        eprintln!("Observation replay only; this does not re-execute the process deterministically.");
+        return Ok(());
     }
-    eprintln!("Observation replay only; this does not re-execute the process deterministically.");
-    Ok(())
+
+    if value["format"] == "vanta-sentinel-runtime-evidence-v2"
+        || value["format"] == "vanta-sentinel-process-lifecycle-v1"
+    {
+        println!("Runtime evidence: {}", value["format"]);
+        println!("Started: {}", value["started_unix_ns"]);
+        println!("Finished: {}", value["finished_unix_ns"]);
+        let events = value["events"].as_array().context("runtime evidence has no event array")?;
+        for event in events {
+            println!(
+                "#{:>6} ts={} pid={} kind={} subject={} detail={}",
+                event["sequence"].as_u64().unwrap_or_default(),
+                event["timestamp_unix_ns"],
+                event["process_id"],
+                event["kind"],
+                event["subject"].as_str().unwrap_or_default(),
+                event["detail"].as_str().unwrap_or_default(),
+            );
+        }
+        return Ok(());
+    }
+
+    bail!("unsupported evidence format")
 }
 
 #[cfg(test)]
