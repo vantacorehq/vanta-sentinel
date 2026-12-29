@@ -47,9 +47,20 @@ pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path
             break (status, false);
         }
         if deadline.is_some_and(|limit| Instant::now() >= limit) {
-            child.kill().with_context(|| format!("terminating timed-out process {program}"))?;
-            let status = child.wait().with_context(|| format!("reaping timed-out process {program}"))?;
-            break (status, true);
+            match child.kill() {
+                Ok(()) => {
+                    let status = child.wait().with_context(|| format!("reaping timed-out process {program}"))?;
+                    break (status, true);
+                }
+                Err(kill_error) => {
+                    if let Some(status) = child.try_wait()
+                        .with_context(|| format!("checking process {program} after termination race"))?
+                    {
+                        break (status, false);
+                    }
+                    return Err(kill_error).with_context(|| format!("terminating timed-out process {program}"));
+                }
+            }
         }
         std::thread::sleep(Duration::from_millis(10));
     };
