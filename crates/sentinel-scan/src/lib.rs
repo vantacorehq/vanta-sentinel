@@ -106,7 +106,11 @@ pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> R
 
     let weighted: f64 = findings.iter().map(|finding| finding.weight).sum();
     let denominator = (total_lines.max(1) as f64 / 100.0).max(1.0);
-    let score = (weighted / denominator).clamp(0.0, 100.0);
+    let score = if findings.is_empty() {
+        0.0
+    } else {
+        (weighted / denominator).clamp(0.0, 100.0)
+    };
     Ok(ScanReport { files_scanned, bytes_scanned, findings, score })
 }
 
@@ -333,6 +337,13 @@ mod tests {
     fn python_pass_in_exception_handlers_is_not_a_function_stub() {
         let source = "def parse():\n    try:\n        parse_value()\n    except ValueError:\n        pass\n";
         assert!(scan_source(Path::new("sample.py"), source).is_empty());
+    }
+
+    #[test]
+    fn rust_lifetime_syntax_does_not_hide_later_stub_code() {
+        let source = "pub fn process<'a, 'b>(value: &'a str) { todo!() }";
+        let findings = scan_source(Path::new("sample.rs"), source);
+        assert_eq!(findings.len(), 1);
     }
 
     #[test]
