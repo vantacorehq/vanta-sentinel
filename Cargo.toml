@@ -1,5 +1,9 @@
 [workspace]
 resolver = "2"
+[workspace.package]
+edition = "2021"
+rust-version = "1.79"
+license = "Apache-2.0"
 members = ["crates/sentinel-core", "crates/sentinel-scan", "crates/sentinel-watch", "crates/sentinel-replay"]
 default-members = ["."]
 
