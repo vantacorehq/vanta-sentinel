@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
-use std::{fs, io::{Read, Write}, path::Path};
+use std::{fs, io::{Read, Write}, path::Path, sync::atomic::{AtomicU64, Ordering}};
 use crate::{SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 
 const HEADER_LEN: usize = 54;
@@ -13,20 +13,43 @@ pub struct SnapshotInfo {
     pub payload_sha256: String,
 }
 
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
 pub fn write(path: &Path, payload: &[u8]) -> Result<()> {
     let len = u64::try_from(payload.len()).context("snapshot payload too large")?;
     ensure!(len <= MAX_PAYLOAD_LEN, "snapshot payload exceeds configured maximum");
     let crc = crc32c::crc32c(payload);
     let digest = Sha256::digest(payload);
-    let mut file = fs::File::create(path)?;
-    file.write_all(SNAPSHOT_MAGIC)?;
-    file.write_all(&SNAPSHOT_VERSION.to_le_bytes())?;
-    file.write_all(&len.to_le_bytes())?;
-    file.write_all(&crc.to_le_bytes())?;
-    file.write_all(&digest)?;
-    file.write_all(payload)?;
-    file.sync_all()?;
-    Ok(())
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let file_name = path.file_name().context("snapshot path has no file name")?.to_string_lossy();
+    let temp_path = path.with_file_name(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        sequence
+    ));
+
+    let result = (|| -> Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+            .with_context(|| format!("creating temporary snapshot {}", temp_path.display()))?;
+        file.write_all(SNAPSHOT_MAGIC)?;
+        file.write_all(&SNAPSHOT_VERSION.to_le_bytes())?;
+        file.write_all(&len.to_le_bytes())?;
+        file.write_all(&crc.to_le_bytes())?;
+        file.write_all(&digest)?;
+        file.write_all(payload)?;
+        file.sync_all()?;
+        fs::rename(&temp_path, path)
+            .with_context(|| format!("committing snapshot {}", path.display()))?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
 }
 
 fn load_verified(path: &Path) -> Result<(SnapshotInfo, Vec<u8>)> {
