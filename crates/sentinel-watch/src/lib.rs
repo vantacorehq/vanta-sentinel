@@ -1,14 +1,23 @@
 use anyhow::{bail, Context, Result};
+use notify::{EventKind as NotifyEventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender, TrySendError},
+        Arc,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use sentinel_core::{
     event::{Event, EventKind},
     snapshot,
 };
+
+const MAX_WATCH_EVENTS: usize = 100_000;
+const WATCH_QUEUE_CAPACITY: usize = 4_096;
 
 #[derive(Serialize)]
 struct ProcessEvidence {
@@ -18,31 +27,176 @@ struct ProcessEvidence {
     events: Vec<Event>,
 }
 
-/// Portable child-process supervision with optional integrity-protected lifecycle evidence.
-/// This backend does not claim OS-level file or network interception.
-pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path>, timeout: Option<Duration>) -> Result<()> {
+struct WatchTarget {
+    path: PathBuf,
+    recursive: bool,
+}
+
+fn absolute_path(path: &Path) -> Result<PathBuf> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        Ok(std::env::current_dir()?.join(path))
+    }
+}
+
+fn watch_root(path: &Path) -> Result<(PathBuf, bool)> {
+    let absolute = absolute_path(path)?;
+    if absolute.is_dir() {
+        return Ok((absolute, true));
+    }
+    let mut root = absolute.clone();
+    while !root.exists() {
+        if !root.pop() { bail!("cannot find an existing parent for sensitive path {}", path.display()); }
+    }
+    if root.is_file() {
+        root.pop();
+    }
+    if root.as_os_str().is_empty() {
+        root = std::env::current_dir()?;
+    }
+    Ok((root, false))
+}
+
+fn target_matches(target: &WatchTarget, path: &Path) -> bool {
+    path == target.path || (target.recursive && path.starts_with(&target.path))
+}
+
+type FsReceiver = Receiver<notify::Result<notify::Event>>;
+
+fn start_path_monitor(
+    paths: &[PathBuf],
+) -> Result<(Option<notify::RecommendedWatcher>, Option<FsReceiver>, Vec<WatchTarget>, Arc<AtomicU64>)> {
+    let lost = Arc::new(AtomicU64::new(0));
+    if paths.is_empty() {
+        return Ok((None, None, Vec::new(), lost));
+    }
+    let (sender, receiver) = mpsc::sync_channel::<notify::Result<notify::Event>>(WATCH_QUEUE_CAPACITY);
+    let dropped = Arc::clone(&lost);
+    let mut watcher = notify::recommended_watcher(move |event| {
+        if let Err(TrySendError::Full(_)) = sender.try_send(event) {
+            dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }).context("creating filesystem notification backend")?;
+
+    let mut targets = Vec::new();
+    let mut roots = Vec::new();
+    for path in paths {
+        let absolute = absolute_path(path)?;
+        let recursive = absolute.is_dir() || !absolute.exists();
+        let (root, _) = watch_root(&absolute)?;
+        if !roots.contains(&root) {
+            watcher.watch(
+                &root,
+                if recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive },
+            ).with_context(|| format!("watching sensitive path {}", path.display()))?;
+            roots.push(root);
+        }
+        targets.push(WatchTarget { path: absolute, recursive });
+    }
+    Ok((Some(watcher), Some(receiver), targets, lost))
+}
+
+fn push_event(events: &mut Vec<Event>, process_id: u32, kind: EventKind, subject: String, detail: String) {
+    if events.len() < MAX_WATCH_EVENTS {
+        events.push(Event {
+            sequence: events.len() as u64,
+            timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
+            process_id,
+            kind,
+            subject,
+            detail,
+        });
+    }
+}
+
+fn drain_filesystem_events(
+    receiver: &Receiver<notify::Result<notify::Event>>,
+    targets: &[WatchTarget],
+    lost: &AtomicU64,
+    process_id: u32,
+    events: &mut Vec<Event>,
+) {
+    while let Ok(result) = receiver.try_recv() {
+        match result {
+            Ok(event) => {
+                let change = matches!(
+                    event.kind,
+                    NotifyEventKind::Create(_) | NotifyEventKind::Modify(_) | NotifyEventKind::Remove(_)
+                );
+                if !change { continue; }
+                for path in event.paths {
+                    let path = match absolute_path(&path) {
+                        Ok(path) => path,
+                        Err(_) => continue,
+                    };
+                    if targets.iter().any(|target| target_matches(target, &path)) {
+                        push_event(
+                            events,
+                            process_id,
+                            EventKind::FileWrite,
+                            path.display().to_string(),
+                            format!("filesystem_change={:?}", event.kind),
+                        );
+                    }
+                }
+            }
+            Err(error) => push_event(
+                events,
+                process_id,
+                EventKind::CaptureGap,
+                "filesystem-monitor".into(),
+                format!("notification_error={error}"),
+            ),
+        }
+    }
+    let dropped = lost.swap(0, Ordering::Relaxed);
+    if dropped > 0 {
+        push_event(
+            events,
+            process_id,
+            EventKind::CaptureGap,
+            "filesystem-monitor".into(),
+            format!("dropped_notifications={dropped}"),
+        );
+    }
+}
+
+/// Supervises a child and records lifecycle plus filesystem changes under configured sensitive paths.
+/// File notifications are change observations, not read-access auditing or network interception.
+pub fn watch(
+    command: &[String],
+    kill_on_leak: bool,
+    evidence_path: Option<&Path>,
+    timeout: Option<Duration>,
+    sensitive_paths: &[PathBuf],
+) -> Result<()> {
     let (program, args) = command.split_first().context("missing child command")?;
     if kill_on_leak {
         bail!("--kill-on-leak requires a platform enforcement backend; refusing an unenforced run");
     }
 
+    let (watcher, receiver, targets, lost) = start_path_monitor(sensitive_paths)?;
     let started = timestamp_ns()?;
     let mut child = Command::new(program)
         .args(args)
         .spawn()
         .with_context(|| format!("starting {program}"))?;
     let process_id = child.id();
-    let start_event = Event {
-        sequence: 0,
-        timestamp_unix_ns: started,
+    let mut events = Vec::new();
+    push_event(
+        &mut events,
         process_id,
-        kind: EventKind::ProcessStart,
-        subject: program.clone(),
-        detail: format!("argv_count={}", command.len()),
-    };
+        EventKind::ProcessStart,
+        program.clone(),
+        format!("argv_count={}", command.len()),
+    );
 
     let deadline = timeout.map(|duration| Instant::now() + duration);
     let (status, timed_out) = loop {
+        if let (Some(receiver), Some(_watcher)) = (&receiver, &watcher) {
+            drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
+        }
         if let Some(status) = child.try_wait().with_context(|| format!("polling {program}"))? {
             break (status, false);
         }
@@ -64,26 +218,29 @@ pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    if let Some(receiver) = &receiver {
+        drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
+    }
     let finished = timestamp_ns()?;
-    let exit_event = Event {
-        sequence: 1,
-        timestamp_unix_ns: finished,
+    push_event(
+        &mut events,
         process_id,
-        kind: EventKind::ProcessExit,
-        subject: program.clone(),
-        detail: format!("success={} code={:?} timed_out={timed_out}", status.success(), status.code()),
-    };
+        EventKind::ProcessExit,
+        program.clone(),
+        format!("success={} code={:?} timed_out={timed_out}", status.success(), status.code()),
+    );
 
     if let Some(path) = evidence_path {
         let evidence = ProcessEvidence {
-            format: "vanta-sentinel-process-lifecycle-v1",
+            format: "vanta-sentinel-runtime-evidence-v2",
             started_unix_ns: started,
             finished_unix_ns: finished,
-            events: vec![start_event, exit_event],
+            events,
         };
         snapshot::write(path, &serde_json::to_vec(&evidence)?)?;
     }
 
+    drop(watcher);
     if timed_out {
         bail!("child process exceeded its supervision timeout and was terminated");
     }
@@ -102,11 +259,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn matches_exact_sensitive_files_and_nested_directory_events() {
+        let file = WatchTarget { path: PathBuf::from("/workspace/.env"), recursive: false };
+        let directory = WatchTarget { path: PathBuf::from("/workspace/.ssh"), recursive: true };
+        assert!(target_matches(&file, Path::new("/workspace/.env")));
+        assert!(!target_matches(&file, Path::new("/workspace/.env.backup")));
+        assert!(target_matches(&directory, Path::new("/workspace/.ssh/id_ed25519")));
+        assert!(!target_matches(&directory, Path::new("/workspace/ssh-copy")));
+    }
+
+    #[test]
     fn records_process_start_and_exit_events() {
         let executable = std::env::current_exe().unwrap();
         let path = std::env::temp_dir().join(format!("sentinel-watch-{}.vsnap", std::process::id()));
         let command = vec![executable.to_string_lossy().into_owned(), "--list".into()];
-        watch(&command, false, Some(&path), Some(Duration::from_secs(10))).unwrap();
+        watch(&command, false, Some(&path), Some(Duration::from_secs(10)), &[]).unwrap();
 
         let payload = snapshot::read_payload(&path).unwrap();
         let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
@@ -118,7 +285,7 @@ mod tests {
 
     #[test]
     fn refuses_unavailable_enforcement() {
-        let result = watch(&["not-started".into()], true, None, None);
+        let result = watch(&["not-started".into()], true, None, None, &[]);
         assert!(result.unwrap_err().to_string().contains("platform enforcement backend"));
     }
 }
