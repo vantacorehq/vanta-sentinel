@@ -33,7 +33,7 @@ pub fn inspect(path: &Path) -> Result<SnapshotInfo> {
     let payload = &bytes[HEADER_LEN..];
     ensure!(crc32c::crc32c(payload) == u32::from_le_bytes(bytes[18..22].try_into()?), "CRC32C mismatch");
     let digest = Sha256::digest(payload);
-    ensure!(digest.as_slice() == &bytes[22..54], "SHA-256 mismatch");
+    ensure!(&digest[..] == &bytes[22..54], "SHA-256 mismatch");
     Ok(SnapshotInfo { version, payload_len: len, payload_sha256: digest.iter().map(|b| format!("{b:02x}")).collect() })
 }
 pub fn verify(path: &Path) -> Result<()> { inspect(path).map(|_| ()) }
