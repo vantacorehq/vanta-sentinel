@@ -5,7 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use walkdir::WalkDir;
+use walkdir::{DirEntry, WalkDir};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
@@ -26,11 +26,23 @@ pub struct ScanReport {
 const EXTENSIONS: &[&str] = &[
     "rs", "py", "c", "h", "cpp", "hpp", "zig", "ts", "tsx", "js", "jsx",
 ];
+const EXCLUDED_DIRS: &[&str] = &[
+    ".git", "target", "node_modules", "vendor", "build", "dist",
+];
+
+fn should_descend(entry: &DirEntry) -> bool {
+    !entry.file_type().is_dir()
+        || entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| !EXCLUDED_DIRS.contains(&name))
+}
 
 pub fn scan_path(root: &Path) -> Result<ScanReport> {
     let paths: Vec<PathBuf> = WalkDir::new(root)
         .follow_links(false)
         .into_iter()
+        .filter_entry(should_descend)
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_type().is_file())
         .filter(|entry| {
@@ -98,7 +110,7 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
                 }
             };
 
-            is_stub.then(|| Finding {
+            is_stub.then_some(Finding {
                 path: path.display().to_string(),
                 line: index + 1,
                 detector: "stub",
@@ -122,11 +134,24 @@ mod tests {
     }
 
     #[test]
+    fn detects_python_empty_pass_marker() {
+        let findings = scan_source(Path::new("sample.py"), "def unfinished():\n    pass");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 2);
+    }
+
+    #[test]
     fn clean_source_has_no_stub_findings() {
         let findings = scan_source(
             Path::new("sample.rs"),
             "fn add(left: i32, right: i32) -> i32 { left + right }",
         );
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn directory_filter_excludes_build_outputs() {
+        let path = Path::new("target");
+        assert!(EXCLUDED_DIRS.contains(&path.file_name().unwrap().to_str().unwrap()));
     }
 }
