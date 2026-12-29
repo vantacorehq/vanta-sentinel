@@ -132,9 +132,26 @@ mod tests {
     }
 
     #[test]
-    fn generated_directories_are_excluded() {
-        for name in EXCLUDED_DIRS {
-            assert!(!should_descend(&DirEntry::from_path_for_test(name)));
-        }
+    fn scan_skips_generated_directories() {
+        let root = std::env::temp_dir().join(format!("sentinel-scan-{}", std::process::id()));
+        let generated = root.join("target");
+        fs::create_dir_all(&generated).unwrap();
+        fs::write(generated.join("generated.rs"), "fn generated() { todo!() }").unwrap();
+        fs::write(root.join("clean.rs"), "fn clean() {}").unwrap();
+        let report = scan_path(&root).unwrap();
+        assert_eq!(report.files_scanned, 1);
+        assert!(report.findings.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_oversized_source_before_reading() {
+        let root = std::env::temp_dir().join(format!("sentinel-large-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("large.rs");
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_SOURCE_BYTES + 1).unwrap();
+        assert!(scan_path(&root).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 }
