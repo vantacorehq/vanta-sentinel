@@ -33,19 +33,31 @@ const EXCLUDED_DIRS: &[&str] = &[
 ];
 const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 
-fn should_descend(entry: &DirEntry) -> bool {
-    !entry.file_type().is_dir()
-        || entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| !EXCLUDED_DIRS.contains(&name))
+fn should_descend(entry: &DirEntry, configured_excludes: &[String]) -> bool {
+    if !entry.file_type().is_dir() {
+        return true;
+    }
+    entry.file_name().to_str().is_some_and(|name| {
+        !EXCLUDED_DIRS.contains(&name)
+            && !configured_excludes.iter().any(|excluded| excluded == name)
+    })
 }
 
 pub fn scan_path(root: &Path) -> Result<ScanReport> {
+    scan_path_with_excludes(root, &[])
+}
+
+pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> Result<ScanReport> {
     let mut paths = Vec::<PathBuf>::new();
-    for entry in WalkDir::new(root).follow_links(false).filter_entry(should_descend) {
+    for entry in WalkDir::new(root).follow_links(false)
+        .filter_entry(|entry| should_descend(entry, configured_excludes)) {
         let entry = entry.with_context(|| format!("walking source tree {}", root.display()))?;
         if !entry.file_type().is_file() {
+            continue;
+        }
+        if entry.file_name().to_str()
+            .is_some_and(|name| configured_excludes.iter().any(|excluded| excluded == name))
+        {
             continue;
         }
         if entry.path().extension().and_then(|value| value.to_str())
