@@ -1,6 +1,6 @@
 # Vanta Sentinel
 
-**Source-to-runtime security, software provenance, verifiable evidence, and incident reconstruction.**
+**Source analysis, runtime monitoring, verifiable evidence, and incident reconstruction.**
 
 Vanta Sentinel is a Rust workspace designed to connect source analysis, runtime observations, policy decisions, and forensic artifacts through a shared evidence model.
 
