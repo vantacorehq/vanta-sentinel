@@ -15,8 +15,43 @@ pub struct WatchPolicy { #[serde(default)] pub sensitive_paths: Vec<String>, #[s
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct CapturePolicy { #[serde(default)] pub redact_environment: bool, pub max_snapshot_bytes: Option<u64> }
 impl Policy {
+    pub fn parse(source: &str) -> Result<Self> {
+        toml::from_str(source).context("parsing sentinel policy")
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let source = fs::read_to_string(path).with_context(|| format!("reading policy {}", path.display()))?;
-        toml::from_str(&source).context("parsing sentinel policy")
+        Self::parse(&source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_scan_and_capture_policy() {
+        let policy = Policy::parse(
+            r#"
+            [scan]
+            fail_above = 7
+            exclude = ["target", "generated"]
+
+            [capture]
+            redact_environment = true
+            max_snapshot_bytes = 4096
+            "#
+        ).unwrap();
+
+        assert_eq!(policy.scan.fail_above, Some(7));
+        assert_eq!(policy.scan.exclude, vec!["target", "generated"]);
+        assert!(policy.capture.redact_environment);
+        assert_eq!(policy.capture.max_snapshot_bytes, Some(4096));
+    }
+
+    #[test]
+    fn rejects_invalid_policy_types() {
+        let result = Policy::parse("[scan]\nfail_above = \"high\"");
+        assert!(result.is_err());
     }
 }
