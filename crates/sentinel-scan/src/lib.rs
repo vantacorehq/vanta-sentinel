@@ -3,6 +3,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 use walkdir::{DirEntry, WalkDir};
@@ -62,8 +63,15 @@ pub fn scan_path(root: &Path) -> Result<ScanReport> {
     let results: Result<Vec<(usize, u64, Vec<Finding>)>> = paths
         .par_iter()
         .map(|path| {
-            let source = fs::read_to_string(path)
+            let file = fs::File::open(path)
+                .with_context(|| format!("opening source file {}", path.display()))?;
+            let mut source = String::new();
+            file.take(MAX_SOURCE_BYTES + 1)
+                .read_to_string(&mut source)
                 .with_context(|| format!("reading source file {}", path.display()))?;
+            if source.len() as u64 > MAX_SOURCE_BYTES {
+                bail!("source file {} exceeds {} byte scan limit", path.display(), MAX_SOURCE_BYTES);
+            }
             let bytes = source.len() as u64;
             Ok((source.lines().count(), bytes, scan_source(path, &source)))
         })
