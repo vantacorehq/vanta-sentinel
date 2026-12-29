@@ -8,7 +8,7 @@ Vanta Sentinel is a Rust workspace designed to connect source analysis, runtime 
 
 - `sentinel-core` — event schema, policy parsing, and the versioned VSnap container.
 - `sentinel-scan` — parallel source traversal with narrow detectors for unfinished markers, disabled TLS verification, dynamic process-command construction, and possible hardcoded secrets.
-- `sentinel-watch` — child-process supervision boundary. Platform enforcement is deliberately fail-closed when requested but unavailable.
+- `sentinel-watch` — child-process supervision with optional integrity-protected process-start/process-exit evidence. Platform enforcement is deliberately fail-closed when requested but unavailable.
 - `sentinel-replay` — process-output observation snapshots and integrity-checked inspection.
 
 ## Build
@@ -30,7 +30,7 @@ cargo run -- record --output incident.vsnap -- command arg1
 cargo run -- inspect incident.vsnap
 cargo run -- verify incident.vsnap
 cargo run -- replay incident.vsnap
-cargo run -- watch -- command arg1
+cargo run -- watch --events-output process-events.vsnap -- command arg1
 ```
 
 ## Security and implementation status
@@ -39,7 +39,7 @@ The initial VSnap v1 container validates its magic, version, exact payload lengt
 
 The scanner applies configured directory/file-name exclusions from `sentinel.toml` and implements narrow source-pattern detectors for unfinished markers, disabled TLS verification, potentially dynamic process-command construction, and possible hardcoded secrets. These are triage signals, not proof of exploitability or a substitute for language-aware analysis. The score is an initial heuristic, not a calibrated measure of software quality. Wrapper, fake-test, and duplicate-comment detectors remain unimplemented.
 
-The initial `record` command captures process output and exit status. It does **not** capture kernel nondeterminism or provide deterministic re-execution. The initial watch backend supervises a child process but does not intercept filesystem or network operations. `--kill-on-leak` fails closed until a platform enforcement backend exists.
+The `record` command captures process output and exit status. The watch backend can write process-start/process-exit events to a VSnap evidence file. Neither command captures kernel nondeterminism or provides deterministic re-execution, and watch does not intercept filesystem or network operations. `--kill-on-leak` fails closed until a platform enforcement backend exists.
 
 These boundaries are explicit by design: Sentinel must not claim security guarantees that its active backend cannot provide.
 
