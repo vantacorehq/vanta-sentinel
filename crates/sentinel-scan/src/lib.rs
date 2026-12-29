@@ -26,7 +26,10 @@ pub struct ScanReport {
 }
 
 const EXTENSIONS: &[&str] = &[
-    "rs", "py", "c", "h", "cpp", "hpp", "zig", "ts", "tsx", "js", "jsx",
+    "rs", "py", "c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx",
+    "zig", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs",
+    "go", "hs", "lhs", "java", "kt", "kts", "swift", "cs", "rb",
+    "php", "sh", "bash", "lua", "scala",
 ];
 const EXCLUDED_DIRS: &[&str] = &[
     ".git", "target", "node_modules", "vendor", "build", "dist",
@@ -107,12 +110,100 @@ pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> R
     Ok(ScanReport { files_scanned, bytes_scanned, findings, score })
 }
 
+fn code_only(source: &str, extension: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut output = String::with_capacity(source.len());
+    let mut index = 0;
+    let mut quote: Option<char> = None;
+    let mut triple = false;
+    let mut block_comment = false;
+    let hash_comments = matches!(extension, "py" | "rb" | "sh" | "bash" | "yaml" | "yml");
+    let haskell_comments = matches!(extension, "hs" | "lhs");
+    while index < chars.len() {
+        let current = chars[index];
+        let next = chars.get(index + 1).copied();
+        if block_comment {
+            if current == '*' && next == Some('/') {
+                output.push(' ');
+                output.push(' ');
+                index += 2;
+                block_comment = false;
+            } else {
+                output.push(if current == '\n' { '\n' } else { ' ' });
+                index += 1;
+            }
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if triple && current == delimiter
+                && chars.get(index + 1) == Some(&delimiter)
+                && chars.get(index + 2) == Some(&delimiter)
+            {
+                output.push_str("   ");
+                index += 3;
+                quote = None;
+                triple = false;
+            } else if !triple && current == '\\' {
+                output.push(' ');
+                if index + 1 < chars.len() {
+                    output.push(if chars[index + 1] == '\n' { '\n' } else { ' ' });
+                }
+                index += 2;
+            } else if !triple && current == delimiter {
+                output.push(' ');
+                index += 1;
+                quote = None;
+            } else {
+                output.push(if current == '\n' { '\n' } else { ' ' });
+                index += 1;
+            }
+            continue;
+        }
+        if current == '/' && next == Some('*') {
+            output.push_str("  ");
+            index += 2;
+            block_comment = true;
+            continue;
+        }
+        if (current == '/' && next == Some('/'))
+            || (hash_comments && current == '#')
+            || (haskell_comments && current == '-' && next == Some('-'))
+        {
+            while index < chars.len() && chars[index] != '\n' {
+                output.push(' ');
+                index += 1;
+            }
+            continue;
+        }
+        if (current == '"' || current == '\'' || current == '`') {
+            let is_triple = current != '`'
+                && chars.get(index + 1) == Some(&current)
+                && chars.get(index + 2) == Some(&current);
+            quote = Some(current);
+            triple = is_triple;
+            if is_triple {
+                output.push_str("   ");
+                index += 3;
+            } else {
+                output.push(' ');
+                index += 1;
+            }
+            continue;
+        }
+        output.push(current);
+        index += 1;
+    }
+    output
+}
+
 fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
     let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
     let mut findings = Vec::new();
+    let code = code_only(source, extension);
 
-    for (index, line) in source.lines().enumerate() {
+    for (index, (line, code_line)) in source.lines().zip(code.lines()).enumerate() {
         let trimmed = line.trim();
+        let code_trimmed = code_line.trim();
         let lower = trimmed.to_ascii_lowercase();
         let mut push = |detector: &'static str, message: &'static str, weight: f64| {
             findings.push(Finding {
@@ -126,9 +217,12 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
 
         let is_stub = match extension {
             "rs" => ["todo!()", "todo!(", "unimplemented!("]
-                .iter().any(|needle| trimmed.contains(needle)),
-            "py" => trimmed == "pass" || trimmed.starts_with("raise NotImplementedError"),
-            _ => trimmed.contains("TODO_IMPLEMENT_ME") || trimmed.contains("NOT_IMPLEMENTED"),
+                .iter().any(|needle| code_trimmed.contains(needle)),
+            "py" => code_trimmed == "pass" || code_trimmed.starts_with("raise NotImplementedError"),
+            "hs" | "lhs" => code_trimmed == "undefined" || code_trimmed.contains("error \"not implemented\""),
+            "go" => code_trimmed.contains("panic(\"not implemented\")"),
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => code_trimmed.contains("throw new Error(\"not implemented\")"),
+            _ => code_trimmed.contains("TODO_IMPLEMENT_ME") || code_trimmed.contains("NOT_IMPLEMENTED"),
         };
         if is_stub {
             push("stub", "Potential unfinished implementation marker", 3.0);
@@ -172,6 +266,35 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_stub_markers_inside_strings_and_comments() {
+        let rust = r#"
+            // todo!() is only a comment
+            const EXAMPLE: &str = "unimplemented!()";
+            fn implemented() {}
+        "#;
+        assert!(scan_source(Path::new("sample.rs"), rust).is_empty());
+    }
+
+    #[test]
+    fn still_detects_real_stub_after_ignoring_examples() {
+        let rust = r#"
+            const EXAMPLE: &str = "todo!()";
+            fn unfinished() { todo!() }
+        "#;
+        let findings = scan_source(Path::new("sample.rs"), rust);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 3);
+    }
+
+    #[test]
+    fn scans_go_and_haskell_sources() {
+        let go = scan_source(Path::new("sample.go"), "func unfinished() { panic(\"not implemented\") }");
+        let haskell = scan_source(Path::new("sample.hs"), "unfinished = undefined");
+        assert_eq!(go.len(), 1);
+        assert_eq!(haskell.len(), 1);
+    }
 
     #[test]
     fn detects_rust_todo_macro() {
