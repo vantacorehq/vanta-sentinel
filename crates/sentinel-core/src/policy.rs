@@ -12,8 +12,18 @@ pub struct Policy {
 pub struct ScanPolicy { pub fail_above: Option<u8>, #[serde(default)] pub exclude: Vec<String> }
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct WatchPolicy { #[serde(default)] pub sensitive_paths: Vec<String>, #[serde(default)] pub allowed_destinations: Vec<String> }
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct CapturePolicy { #[serde(default)] pub redact_environment: bool, pub max_snapshot_bytes: Option<u64> }
+#[derive(Debug, Clone, Deserialize)]
+pub struct CapturePolicy {
+    #[serde(default = "default_redact_environment")]
+    pub redact_environment: bool,
+    pub max_snapshot_bytes: Option<u64>,
+}
+impl Default for CapturePolicy {
+    fn default() -> Self {
+        Self { redact_environment: true, max_snapshot_bytes: None }
+    }
+}
+fn default_redact_environment() -> bool { true }
 impl Policy {
     pub fn parse(source: &str) -> Result<Self> {
         toml::from_str(source).context("parsing sentinel policy")
@@ -47,6 +57,12 @@ mod tests {
         assert_eq!(policy.scan.exclude, vec!["target", "generated"]);
         assert!(policy.capture.redact_environment);
         assert_eq!(policy.capture.max_snapshot_bytes, Some(4096));
+    }
+
+    #[test]
+    fn environment_redaction_defaults_to_enabled() {
+        let policy = Policy::parse("[scan]\nfail_above = 5").unwrap();
+        assert!(policy.capture.redact_environment);
     }
 
     #[test]
