@@ -24,7 +24,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```bash
 cargo run -- scan .
 cargo run -- scan . --json
-cargo run -- scan . --fail-above 5\ncargo run -- scan . --policy sentinel.toml
+cargo run -- scan . --fail-above 5
+cargo run -- scan . --policy sentinel.toml
 cargo run -- record --output incident.vsnap -- command arg1
 cargo run -- inspect incident.vsnap
 cargo run -- verify incident.vsnap
