@@ -131,7 +131,7 @@ fn code_only(source: &str, extension: &str) -> String {
                 index += hashes + 1;
                 raw_hashes = None;
             } else {
-                output.push(if current == '\\n' { '\\n' } else { ' ' });
+                output.push(if current == '\n' { '\n' } else { ' ' });
                 index += 1;
             }
             continue;
@@ -188,6 +188,16 @@ fn code_only(source: &str, extension: &str) -> String {
                 index += 1;
             }
             continue;
+        }
+        if extension == "rs" && current == 'r' {
+            let mut cursor = index + 1;
+            while chars.get(cursor) == Some(&'#') { cursor += 1; }
+            if chars.get(cursor) == Some(&'"') {
+                for _ in index..=cursor { output.push(' '); }
+                raw_hashes = Some(cursor - index - 1);
+                index = cursor + 1;
+                continue;
+            }
         }
         if (current == '"' || current == '\'' || current == '`') {
             let is_triple = current != '`'
