@@ -116,12 +116,26 @@ fn code_only(source: &str, extension: &str) -> String {
     let mut index = 0;
     let mut quote: Option<char> = None;
     let mut triple = false;
+    let mut raw_hashes: Option<usize> = None;
     let mut block_comment = false;
     let hash_comments = matches!(extension, "py" | "rb" | "sh" | "bash" | "yaml" | "yml");
     let haskell_comments = matches!(extension, "hs" | "lhs");
     while index < chars.len() {
         let current = chars[index];
         let next = chars.get(index + 1).copied();
+        if let Some(hashes) = raw_hashes {
+            let closes = current == '"'
+                && (0..hashes).all(|offset| chars.get(index + 1 + offset) == Some(&'#'));
+            if closes {
+                for _ in 0..=hashes { output.push(' '); }
+                index += hashes + 1;
+                raw_hashes = None;
+            } else {
+                output.push(if current == '\\n' { '\\n' } else { ' ' });
+                index += 1;
+            }
+            continue;
+        }
         if block_comment {
             if current == '*' && next == Some('/') {
                 output.push(' ');
