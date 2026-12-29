@@ -218,7 +218,7 @@ pub fn watch(
         if let (Some(receiver), Some(_watcher)) = (&receiver, &watcher) {
             drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
         }
-        if kill_on_leak && events.iter().any(|event| event.kind == EventKind::FileChange) {
+        if kill_on_leak && events.iter().any(|event| event.kind == EventKind::FileChange || event.kind == EventKind::CaptureGap) {
             match child.kill() {
                 Ok(()) => {
                     let status = child.wait().with_context(|| format!("reaping policy-terminated process {program}"))?;
