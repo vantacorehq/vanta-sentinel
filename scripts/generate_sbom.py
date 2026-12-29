@@ -60,9 +60,9 @@ def main() -> None:
         dependencies.append({
             "ref": ref,
             "dependsOn": sorted(
-                refs[dependency]
+                refs[dependency.get("pkg") if isinstance(dependency, dict) else dependency]
                 for dependency in node.get("deps", [])
-                if dependency in refs
+                if (dependency.get("pkg") if isinstance(dependency, dict) else dependency) in refs
             ),
         })
     dependencies.sort(key=lambda item: item["ref"])
