@@ -65,7 +65,10 @@ fn main() -> Result<()> {
             let limit = policy.as_ref()
                 .and_then(|value| value.capture.max_snapshot_bytes)
                 .unwrap_or(64 * 1024 * 1024);
-            sentinel_replay::record_with_limit(&output, &command, limit)?;
+            let redact_environment = policy.as_ref()
+                .map(|value| value.capture.redact_environment)
+                .unwrap_or(true);
+            sentinel_replay::record_with_policy(&output, &command, limit, redact_environment)?;
         }
         Command::Replay { snapshot } => sentinel_replay::replay(&snapshot)?,
         Command::Watch { kill_on_leak, events_output, command } => sentinel_watch::watch(&command, kill_on_leak, events_output.as_deref())?,
