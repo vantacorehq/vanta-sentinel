@@ -71,3 +71,29 @@ pub fn watch(command: &[String], kill_on_leak: bool, evidence_path: Option<&Path
 fn timestamp_ns() -> Result<u128> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn records_process_start_and_exit_events() {
+        let executable = std::env::current_exe().unwrap();
+        let path = std::env::temp_dir().join(format!("sentinel-watch-{}.vsnap", std::process::id()));
+        let command = vec![executable.to_string_lossy().into_owned(), "--list".into()];
+        watch(&command, false, Some(&path)).unwrap();
+
+        let payload = snapshot::read_payload(&path).unwrap();
+        let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(evidence["events"].as_array().unwrap().len(), 2);
+        assert_eq!(evidence["events"][0]["kind"], "process_start");
+        assert_eq!(evidence["events"][1]["kind"], "process_exit");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn refuses_unavailable_enforcement() {
+        let result = watch(&["not-started".into()], true, None);
+        assert!(result.unwrap_err().to_string().contains("platform enforcement backend"));
+    }
+}
