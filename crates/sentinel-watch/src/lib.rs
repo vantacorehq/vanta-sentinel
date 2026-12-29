@@ -215,7 +215,7 @@ pub fn watch(
         format!("argv_count={}", command.len()),
     );
 
-    let (status, timed_out, policy_violation) = loop {
+    let (status, timed_out, mut policy_violation) = loop {
         if let (Some(receiver), Some(_watcher)) = (&receiver, &watcher) {
             drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
         }
@@ -259,6 +259,8 @@ pub fn watch(
     if let Some(receiver) = &receiver {
         drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
     }
+    policy_violation |= kill_on_leak
+        && events.iter().any(|event| event.kind == EventKind::FileChange || event.kind == EventKind::CaptureGap);
     let finished = timestamp_ns()?;
     push_event(
         &mut events,
