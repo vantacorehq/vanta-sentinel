@@ -80,19 +80,23 @@ fn start_path_monitor(
     }).context("creating filesystem notification backend")?;
 
     let mut targets = Vec::new();
-    let mut roots = Vec::new();
+    let mut roots: Vec<(PathBuf, bool)> = Vec::new();
     for path in paths {
         let absolute = absolute_path(path)?;
         let recursive = absolute.is_dir() || !absolute.exists();
         let (root, _) = watch_root(&absolute)?;
-        if !roots.contains(&root) {
-            watcher.watch(
-                &root,
-                if recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive },
-            ).with_context(|| format!("watching sensitive path {}", path.display()))?;
-            roots.push(root);
+        if let Some((_, watch_recursive)) = roots.iter_mut().find(|(existing, _)| existing == &root) {
+            *watch_recursive |= recursive;
+        } else {
+            roots.push((root, recursive));
         }
         targets.push(WatchTarget { path: absolute, recursive });
+    }
+    for (root, recursive) in roots {
+        watcher.watch(
+            &root,
+            if recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive },
+        ).with_context(|| format!("watching sensitive path {}", root.display()))?;
     }
     Ok((Some(watcher), Some(receiver), targets, lost))
 }
@@ -121,7 +125,7 @@ fn drain_filesystem_events(
         match result {
             Ok(event) => {
                 let change = matches!(
-                    event.kind,
+                    &event.kind,
                     NotifyEventKind::Create(_) | NotifyEventKind::Modify(_) | NotifyEventKind::Remove(_)
                 );
                 if !change { continue; }
