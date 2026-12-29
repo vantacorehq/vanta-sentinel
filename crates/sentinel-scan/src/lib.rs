@@ -201,7 +201,7 @@ fn code_only(source: &str, extension: &str) -> String {
         }
         if extension == "rs" && current == '\'' {
             let has_char_closer = if next == Some('\\') {
-                let search_end = chars[index + 2..].iter().position(|character| *character == '\\n')
+                let search_end = chars[index + 2..].iter().position(|character| *character == '\n')
                     .map(|offset| index + 2 + offset)
                     .unwrap_or(chars.len());
                 chars[index + 2..search_end].iter().any(|character| *character == '\'')
