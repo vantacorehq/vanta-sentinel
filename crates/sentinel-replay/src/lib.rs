@@ -121,6 +121,20 @@ mod tests {
     }
 
     #[test]
+    fn records_child_output_into_verified_snapshot() {
+        let executable = std::env::current_exe().unwrap();
+        let path = std::env::temp_dir().join(format!("sentinel-record-{}.vsnap", std::process::id()));
+        let command = vec![executable.to_string_lossy().into_owned(), "--list".into()];
+        record_with_limit(&path, &command, 1024 * 1024).unwrap();
+        let payload = sentinel_core::snapshot::read_payload(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(value["replay_class"], "output-observation-only");
+        assert!(value["stdout_total_bytes"].as_u64().is_some());
+        assert!(value["stderr_total_bytes"].as_u64().is_some());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn record_rejects_zero_snapshot_limit_before_spawning() {
         let result = record_with_limit(Path::new("unused.vsnap"), &["not-started".into()], 0);
         assert!(result.unwrap_err().to_string().contains("greater than zero"));
