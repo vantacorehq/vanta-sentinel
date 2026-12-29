@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;\nuse sentinel_core::policy::Policy;
+use std::path::PathBuf;
+use sentinel_core::policy::Policy;
 
 #[derive(Debug, Parser)]
 #[command(name = "vanta-sentinel", version, about = "Source-to-runtime security and forensic evidence engine")]
