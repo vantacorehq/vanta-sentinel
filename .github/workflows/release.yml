@@ -1,0 +1,44 @@
+name: Reproducible Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+      - name: Set reproducible build environment
+        shell: bash
+        run: |
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-C debuginfo=0 --remap-path-prefix=$GITHUB_WORKSPACE=." >> "$GITHUB_ENV"
+      - name: Build twice and compare binaries
+        run: |
+          cargo build --release --locked --workspace --target-dir target/repro-a
+          cargo build --release --locked --workspace --target-dir target/repro-b
+          cmp target/repro-a/release/vanta-sentinel target/repro-b/release/vanta-sentinel
+      - name: Generate SBOM and release checksums
+        run: |
+          mkdir -p dist
+          cp target/repro-a/release/vanta-sentinel dist/vanta-sentinel
+          python3 scripts/generate_sbom.py > dist/sbom.cdx.json
+          python3 -m json.tool dist/sbom.cdx.json > /dev/null
+          cd dist
+          sha256sum vanta-sentinel sbom.cdx.json > SHA256SUMS
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/vanta-sentinel dist/sbom.cdx.json dist/SHA256SUMS \
+            --generate-notes
