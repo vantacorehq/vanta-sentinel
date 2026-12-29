@@ -22,7 +22,15 @@ enum Command {
     },
     Inspect { snapshot: PathBuf },
     Verify { snapshot: PathBuf },
-    Record { #[arg(long)] output: PathBuf, #[arg(last = true, required = true)] command: Vec<String> },
+    Record {
+        #[arg(long)]
+        output: PathBuf,
+        /// Load capture limits from a TOML policy.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     Replay { snapshot: PathBuf },
     Watch {
         #[arg(long)]
@@ -52,7 +60,13 @@ fn main() -> Result<()> {
         }
         Command::Inspect { snapshot } => println!("{:#?}", sentinel_core::snapshot::inspect(&snapshot)?),
         Command::Verify { snapshot } => { sentinel_core::snapshot::verify(&snapshot)?; println!("snapshot integrity: valid"); }
-        Command::Record { output, command } => sentinel_replay::record(&output, &command)?,
+        Command::Record { output, policy, command } => {
+            let policy = policy.as_deref().map(Policy::load).transpose()?;
+            let limit = policy.as_ref()
+                .and_then(|value| value.capture.max_snapshot_bytes)
+                .unwrap_or(64 * 1024 * 1024);
+            sentinel_replay::record_with_limit(&output, &command, limit)?;
+        }
         Command::Replay { snapshot } => sentinel_replay::replay(&snapshot)?,
         Command::Watch { kill_on_leak, events_output, command } => sentinel_watch::watch(&command, kill_on_leak, events_output.as_deref())?,
     }
