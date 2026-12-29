@@ -24,7 +24,7 @@ struct CaptureEnvelope<'a> {
     replay_class: &'static str,
 }
 
-fn read_capture<R: Read>(mut reader: R) -> Result<(String, u64, bool)> {
+fn read_capture<R: Read>(mut reader: R, limit: usize) -> Result<(String, u64, bool)> {
     let mut captured = Vec::new();
     let mut total = 0u64;
     let mut buffer = [0u8; 8192];
@@ -32,7 +32,7 @@ fn read_capture<R: Read>(mut reader: R) -> Result<(String, u64, bool)> {
         let read = reader.read(&mut buffer)?;
         if read == 0 { break; }
         total = total.saturating_add(read as u64);
-        let remaining = MAX_CAPTURE_STREAM_BYTES.saturating_sub(captured.len());
+        let remaining = limit.saturating_sub(captured.len());
         let keep = remaining.min(read);
         captured.extend_from_slice(&buffer[..keep]);
     }
@@ -41,6 +41,14 @@ fn read_capture<R: Read>(mut reader: R) -> Result<(String, u64, bool)> {
 }
 
 pub fn record(output: &Path, command: &[String]) -> Result<()> {
+    record_with_limit(output, command, MAX_CAPTURE_STREAM_BYTES as u64 * 2)
+}
+
+pub fn record_with_limit(output: &Path, command: &[String], max_snapshot_bytes: u64) -> Result<()> {
+    anyhow::ensure!(max_snapshot_bytes > 0, "snapshot capture limit must be greater than zero");
+    anyhow::ensure!(max_snapshot_bytes <= 64 * 1024 * 1024, "snapshot capture limit exceeds VSnap maximum");
+    let stream_limit = usize::try_from(max_snapshot_bytes / 2)
+        .context("capture limit exceeds address space")?;
     let (program, args) = command.split_first().context("missing command")?;
     let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let mut child = Command::new(program)
@@ -53,9 +61,9 @@ pub fn record(output: &Path, command: &[String]) -> Result<()> {
     let stdout = child.stdout.take().context("capturing child stdout")?;
     let stderr = child.stderr.take().context("capturing child stderr")?;
     let stdout_reader = thread::Builder::new().name("sentinel-stdout-capture".into())
-        .spawn(move || read_capture(stdout))?;
+        .spawn(move || read_capture(stdout, stream_limit))?;
     let stderr_reader = thread::Builder::new().name("sentinel-stderr-capture".into())
-        .spawn(move || read_capture(stderr))?;
+        .spawn(move || read_capture(stderr, stream_limit))?;
 
     let status = child.wait().with_context(|| format!("waiting for {program}"))?;
     let (stdout, stdout_total_bytes, stdout_truncated) = stdout_reader
@@ -76,7 +84,10 @@ pub fn record(output: &Path, command: &[String]) -> Result<()> {
         stderr_truncated,
         replay_class: "output-observation-only",
     };
-    sentinel_core::snapshot::write(output, &serde_json::to_vec(&envelope)?)?;
+    let payload = serde_json::to_vec(&envelope)?;
+    anyhow::ensure!(payload.len() as u64 <= max_snapshot_bytes,
+        "captured evidence exceeds configured snapshot limit");
+    sentinel_core::snapshot::write(output, &payload)?;
     Ok(())
 }
 
@@ -103,7 +114,7 @@ mod tests {
     #[test]
     fn capture_is_bounded_and_reports_truncation() {
         let input = vec![b'x'; MAX_CAPTURE_STREAM_BYTES + 32];
-        let (captured, total, truncated) = read_capture(input.as_slice()).unwrap();
+        let (captured, total, truncated) = read_capture(input.as_slice(), MAX_CAPTURE_STREAM_BYTES).unwrap();
         assert_eq!(captured.len(), MAX_CAPTURE_STREAM_BYTES);
         assert_eq!(total, (MAX_CAPTURE_STREAM_BYTES + 32) as u64);
         assert!(truncated);
@@ -111,7 +122,7 @@ mod tests {
 
     #[test]
     fn capture_preserves_small_streams() {
-        let (captured, total, truncated) = read_capture(&b"sentinel"[..]).unwrap();
+        let (captured, total, truncated) = read_capture(&b"sentinel"[..], MAX_CAPTURE_STREAM_BYTES).unwrap();
         assert_eq!(captured, "sentinel");
         assert_eq!(total, 8);
         assert!(!truncated);
