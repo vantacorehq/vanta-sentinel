@@ -33,6 +33,12 @@ cargo run -- replay incident.vsnap
 cargo run -- watch --events-output process-events.vsnap --timeout-ms 30000 --policy sentinel.toml -- command arg1
 ```
 
+## Supply-chain and release verification
+
+The Rust workspace commits `Cargo.lock` and CI uses `--locked` so dependency resolution cannot silently drift. `scripts/generate_sbom.py` emits a deterministic CycloneDX 1.5 dependency inventory from Cargo metadata and lockfile checksums.
+
+Pushing a version tag (`v*`) starts the release workflow. It builds the workspace twice with the same pinned dependency graph and compares the resulting Sentinel binaries byte-for-byte. A successful release publishes the binary, CycloneDX SBOM, and `SHA256SUMS` file.
+
 ## Portfolio self-audit
 
 The repository includes a reproducible dogfooding gate for the complete 29-repository VantaCoreHQ portfolio:
