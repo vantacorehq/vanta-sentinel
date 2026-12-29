@@ -1,30 +1,119 @@
 use anyhow::{bail, Context, Result};
-use std::{path::Path, process::Command, time::{SystemTime, UNIX_EPOCH}};
+use std::{
+    io::Read,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const MAX_CAPTURE_STREAM_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(serde::Serialize)]
 struct CaptureEnvelope<'a> {
-    format: &'static str, captured_unix_ns: u128, argv: &'a [String],
-    status_code: Option<i32>, stdout: String, stderr: String, replay_class: &'static str,
+    format: &'static str,
+    captured_unix_ns: u128,
+    argv: &'a [String],
+    status_code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    stdout_total_bytes: u64,
+    stderr_total_bytes: u64,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+    replay_class: &'static str,
 }
+
+fn read_capture<R: Read>(mut reader: R) -> Result<(String, u64, bool)> {
+    let mut captured = Vec::new();
+    let mut total = 0u64;
+    let mut buffer = [0u8; 8192];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 { break; }
+        total = total.saturating_add(read as u64);
+        let remaining = MAX_CAPTURE_STREAM_BYTES.saturating_sub(captured.len());
+        let keep = remaining.min(read);
+        captured.extend_from_slice(&buffer[..keep]);
+    }
+    let truncated = total > captured.len() as u64;
+    Ok((String::from_utf8_lossy(&captured).into_owned(), total, truncated))
+}
+
 pub fn record(output: &Path, command: &[String]) -> Result<()> {
-    let (program,args) = command.split_first().context("missing command")?;
+    let (program, args) = command.split_first().context("missing command")?;
     let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let result = Command::new(program).args(args).output().with_context(|| format!("running {program}"))?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("running {program}"))?;
+
+    let stdout = child.stdout.take().context("capturing child stdout")?;
+    let stderr = child.stderr.take().context("capturing child stderr")?;
+    let stdout_reader = thread::Builder::new().name("sentinel-stdout-capture".into())
+        .spawn(move || read_capture(stdout))?;
+    let stderr_reader = thread::Builder::new().name("sentinel-stderr-capture".into())
+        .spawn(move || read_capture(stderr))?;
+
+    let status = child.wait().with_context(|| format!("waiting for {program}"))?;
+    let (stdout, stdout_total_bytes, stdout_truncated) = stdout_reader
+        .join().map_err(|_| anyhow::anyhow!("stdout capture thread panicked"))??;
+    let (stderr, stderr_total_bytes, stderr_truncated) = stderr_reader
+        .join().map_err(|_| anyhow::anyhow!("stderr capture thread panicked"))??;
+
     let envelope = CaptureEnvelope {
-        format: "vanta-sentinel-process-observation-v1", captured_unix_ns: start, argv: command,
-        status_code: result.status.code(), stdout: String::from_utf8_lossy(&result.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&result.stderr).into_owned(), replay_class: "output-observation-only",
+        format: "vanta-sentinel-process-observation-v1",
+        captured_unix_ns: start,
+        argv: command,
+        status_code: status.code(),
+        stdout,
+        stderr,
+        stdout_total_bytes,
+        stderr_total_bytes,
+        stdout_truncated,
+        stderr_truncated,
+        replay_class: "output-observation-only",
     };
     sentinel_core::snapshot::write(output, &serde_json::to_vec(&envelope)?)?;
     Ok(())
 }
+
 pub fn replay(snapshot: &Path) -> Result<()> {
     let payload = sentinel_core::snapshot::read_payload(snapshot)?;
     let value: serde_json::Value = serde_json::from_slice(&payload)?;
     if value["replay_class"] != "output-observation-only" { bail!("unsupported replay class"); }
     println!("Captured command: {}", value["argv"]);
     println!("Exit code: {}", value["status_code"]);
-    println!("--- stdout ---\n{}", value["stdout"].as_str().unwrap_or_default());
-    println!("--- stderr ---\n{}", value["stderr"].as_str().unwrap_or_default());
+    println!("--- stdout ---\\n{}", value["stdout"].as_str().unwrap_or_default());
+    println!("--- stderr ---\\n{}", value["stderr"].as_str().unwrap_or_default());
+    if value["stdout_truncated"] == true || value["stderr_truncated"] == true {
+        eprintln!("Capture truncated: stdout={} bytes, stderr={} bytes",
+            value["stdout_total_bytes"], value["stderr_total_bytes"]);
+    }
     eprintln!("Observation replay only; this does not re-execute the process deterministically.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_is_bounded_and_reports_truncation() {
+        let input = vec![b'x'; MAX_CAPTURE_STREAM_BYTES + 32];
+        let (captured, total, truncated) = read_capture(input.as_slice()).unwrap();
+        assert_eq!(captured.len(), MAX_CAPTURE_STREAM_BYTES);
+        assert_eq!(total, (MAX_CAPTURE_STREAM_BYTES + 32) as u64);
+        assert!(truncated);
+    }
+
+    #[test]
+    fn capture_preserves_small_streams() {
+        let (captured, total, truncated) = read_capture(&b"sentinel"[..]).unwrap();
+        assert_eq!(captured, "sentinel");
+        assert_eq!(total, 8);
+        assert!(!truncated);
+    }
 }
