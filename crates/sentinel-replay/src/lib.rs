@@ -125,8 +125,8 @@ pub fn replay(snapshot: &Path) -> Result<()> {
     if value["replay_class"] == "output-observation-only" {
         println!("Captured command: {}", value["argv"]);
         println!("Exit code: {}", value["status_code"]);
-        println!("--- stdout ---\\n{}", value["stdout"].as_str().unwrap_or_default());
-        println!("--- stderr ---\\n{}", value["stderr"].as_str().unwrap_or_default());
+        println!("--- stdout ---\n{}", value["stdout"].as_str().unwrap_or_default());
+        println!("--- stderr ---\n{}", value["stderr"].as_str().unwrap_or_default());
         if value["stdout_truncated"] == true || value["stderr_truncated"] == true {
             eprintln!("Capture truncated: stdout={} bytes, stderr={} bytes",
                 value["stdout_total_bytes"], value["stderr_total_bytes"]);
@@ -162,6 +162,27 @@ pub fn replay(snapshot: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_accepts_runtime_event_evidence() {
+        let path = std::env::temp_dir().join(format!("sentinel-runtime-replay-{}.vsnap", std::process::id()));
+        let evidence = serde_json::json!({
+            "format": "vanta-sentinel-runtime-evidence-v2",
+            "started_unix_ns": 10,
+            "finished_unix_ns": 20,
+            "events": [{
+                "sequence": 0,
+                "timestamp_unix_ns": 10,
+                "process_id": 7,
+                "kind": "process_start",
+                "subject": "worker",
+                "detail": "argv_count=1"
+            }]
+        });
+        sentinel_core::snapshot::write(&path, &serde_json::to_vec(&evidence).unwrap()).unwrap();
+        replay(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn capture_is_bounded_and_reports_truncation() {
