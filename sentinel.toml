@@ -1,0 +1,9 @@
+[scan]
+fail_above = 5
+exclude = ["target", ".git"]
+[watch]
+sensitive_paths = [".env", ".ssh", "id_rsa", "id_ed25519"]
+allowed_destinations = []
+[capture]
+redact_environment = true
+max_snapshot_bytes = 67108864
