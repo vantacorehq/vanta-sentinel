@@ -82,7 +82,7 @@ fn start_path_monitor(paths: &[PathBuf]) -> Result<PathMonitor> {
     let mut roots: Vec<(PathBuf, bool)> = Vec::new();
     for path in paths {
         let absolute = absolute_path(path)?;
-        let recursive = absolute.is_dir() || !absolute.exists();
+        let recursive = absolute.is_dir();
         let root = watch_root(&absolute)?;
         if let Some(index) = roots.iter().position(|(existing, _)| existing == &root) {
             roots[index].1 |= recursive;
