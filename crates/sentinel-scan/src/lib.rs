@@ -180,6 +180,32 @@ mod tests {
         let findings = scan_source(Path::new("sample.rs"), "fn add(a: i32, b: i32) -> i32 { a + b }");
         assert!(findings.is_empty());
     }
+    #[test]
+    fn detects_disabled_tls_verification() {
+        let findings = scan_source(Path::new("client.py"), "session.verify = False");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].detector, "tls-verification-disabled");
+    }
+
+    #[test]
+    fn detects_possible_hardcoded_secret() {
+        let findings = scan_source(Path::new("config.py"), "api_key = \"live-secret-value\"");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].detector, "possible-hardcoded-secret");
+    }
+
+    #[test]
+    fn ignores_secret_placeholders() {
+        let findings = scan_source(Path::new("config.py"), "api_key = \"YOUR_API_KEY\"");
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn detects_dynamic_process_command_construction() {
+        let findings = scan_source(Path::new("runner.rs"), "let child = Command::new(format!(\"{}\", input));");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].detector, "shell-command-construction");
+    }
 
     #[test]
     fn scan_skips_generated_directories() {
