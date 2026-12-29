@@ -3,9 +3,10 @@ name: Portfolio Sentinel Dogfood
 on:
   push:
     paths:
-      - "crates/sentinel-scan/**"
-      - "crates/sentinel-core/**"
-      - "src/main.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "src/**"
       - "sentinel.toml"
       - "scripts/portfolio-dogfood.sh"
       - ".github/workflows/portfolio-dogfood.yml"
