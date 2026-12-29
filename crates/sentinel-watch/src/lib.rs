@@ -198,6 +198,8 @@ pub fn watch(
     }
 
     let (watcher, receiver, targets, lost) = start_path_monitor(sensitive_paths)?;
+    let deadline = timeout.map(|duration| Instant::now().checked_add(duration)
+        .context("supervision timeout is too large")).transpose()?;
     let started = timestamp_ns()?;
     let mut child = Command::new(program)
         .args(args)
@@ -213,8 +215,6 @@ pub fn watch(
         format!("argv_count={}", command.len()),
     );
 
-    let deadline = timeout.map(|duration| Instant::now().checked_add(duration)
-        .context("supervision timeout is too large")).transpose()?;
     let (status, timed_out, policy_violation) = loop {
         if let (Some(receiver), Some(_watcher)) = (&receiver, &watcher) {
             drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
