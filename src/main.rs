@@ -38,6 +38,9 @@ enum Command {
         /// Write integrity-protected process start/exit evidence.
         #[arg(long)]
         events_output: Option<PathBuf>,
+        /// Terminate the child if it exceeds this wall-clock limit.
+        #[arg(long)]
+        timeout_ms: Option<u64>,
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
@@ -71,7 +74,14 @@ fn main() -> Result<()> {
             sentinel_replay::record_with_policy(&output, &command, limit, redact_environment)?;
         }
         Command::Replay { snapshot } => sentinel_replay::replay(&snapshot)?,
-        Command::Watch { kill_on_leak, events_output, command } => sentinel_watch::watch(&command, kill_on_leak, events_output.as_deref())?,
+        Command::Watch { kill_on_leak, events_output, timeout_ms, command } => {
+            sentinel_watch::watch(
+                &command,
+                kill_on_leak,
+                events_output.as_deref(),
+                timeout_ms.map(std::time::Duration::from_millis),
+            )?;
+        }
     }
     Ok(())
 }
