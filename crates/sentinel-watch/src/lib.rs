@@ -283,7 +283,7 @@ mod tests {
     #[test]
     #[ignore]
     fn child_sleep_helper() {
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_secs(1));
     }
 
     #[test]
@@ -294,7 +294,7 @@ mod tests {
         let changed_file = root.join("credential-file");
         let writer_path = changed_file.clone();
         let writer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(80));
+            std::thread::sleep(Duration::from_millis(500));
             std::fs::write(writer_path, b"changed").unwrap();
         });
 
