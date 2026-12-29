@@ -193,8 +193,8 @@ pub fn watch(
     sensitive_paths: &[PathBuf],
 ) -> Result<()> {
     let (program, args) = command.split_first().context("missing child command")?;
-    if kill_on_leak {
-        bail!("--kill-on-leak requires a platform enforcement backend; refusing an unenforced run");
+    if kill_on_leak && sensitive_paths.is_empty() {
+        bail!("--kill-on-leak requires at least one configured sensitive path");
     }
 
     let (watcher, receiver, targets, lost) = start_path_monitor(sensitive_paths)?;
@@ -214,24 +214,40 @@ pub fn watch(
     );
 
     let deadline = timeout.map(|duration| Instant::now() + duration);
-    let (status, timed_out) = loop {
+    let (status, timed_out, policy_violation) = loop {
         if let (Some(receiver), Some(_watcher)) = (&receiver, &watcher) {
             drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
         }
+        if kill_on_leak && events.iter().any(|event| event.kind == EventKind::FileChange) {
+            match child.kill() {
+                Ok(()) => {
+                    let status = child.wait().with_context(|| format!("reaping policy-terminated process {program}"))?;
+                    break (status, false, true);
+                }
+                Err(kill_error) => {
+                    if let Some(status) = child.try_wait()
+                        .with_context(|| format!("checking process {program} after policy termination race"))?
+                    {
+                        break (status, false, true);
+                    }
+                    return Err(kill_error).with_context(|| format!("terminating policy-violating process {program}"));
+                }
+            }
+        }
         if let Some(status) = child.try_wait().with_context(|| format!("polling {program}"))? {
-            break (status, false);
+            break (status, false, false);
         }
         if deadline.is_some_and(|limit| Instant::now() >= limit) {
             match child.kill() {
                 Ok(()) => {
                     let status = child.wait().with_context(|| format!("reaping timed-out process {program}"))?;
-                    break (status, true);
+                    break (status, true, false);
                 }
                 Err(kill_error) => {
                     if let Some(status) = child.try_wait()
                         .with_context(|| format!("checking process {program} after termination race"))?
                     {
-                        break (status, false);
+                        break (status, false, false);
                     }
                     return Err(kill_error).with_context(|| format!("terminating timed-out process {program}"));
                 }
@@ -248,7 +264,7 @@ pub fn watch(
         process_id,
         EventKind::ProcessExit,
         program.clone(),
-        format!("success={} code={:?} timed_out={timed_out}", status.success(), status.code()),
+        format!("success={} code={:?} timed_out={timed_out} policy_violation={policy_violation}", status.success(), status.code()),
     );
 
     if let Some(path) = evidence_path {
@@ -264,6 +280,9 @@ pub fn watch(
     drop(watcher);
     if timed_out {
         bail!("child process exceeded its supervision timeout and was terminated");
+    }
+    if policy_violation {
+        bail!("child process was terminated after a configured sensitive-path change");
     }
     if !status.success() {
         bail!("child process exited with {status}");
@@ -348,8 +367,8 @@ mod tests {
     }
 
     #[test]
-    fn refuses_unavailable_enforcement() {
+    fn requires_sensitive_paths_for_kill_on_leak() {
         let result = watch(&["not-started".into()], true, None, None, &[]);
-        assert!(result.unwrap_err().to_string().contains("platform enforcement backend"));
+        assert!(result.unwrap_err().to_string().contains("configured sensitive path"));
     }
 }
