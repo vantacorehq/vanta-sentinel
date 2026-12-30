@@ -786,7 +786,7 @@ mod tests {
 
     #[test]
     fn detects_multiline_pass_through_wrapper() {
-        let source = "fn forward(\\n    value: i32,\\n) -> i32 {\\n    inner(\\n        value,\\n    )\\n}";
+        let source = "fn forward(\n    value: i32,\n) -> i32 {\n    inner(\n        value,\n    )\n}";
         let findings = scan_source(Path::new("wrapper.rs"), source);
         assert!(findings
             .iter()
