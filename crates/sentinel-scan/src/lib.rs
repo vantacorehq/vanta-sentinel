@@ -439,9 +439,6 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
         "assert!",
         "assert_eq!",
         "assert_ne!",
-        "panic!",
-        "unwrap()",
-        "expect(",
         "assert_matches!",
         "assert_ok!",
         "assert_err!",
@@ -902,10 +899,10 @@ mod tests {
     }
 
     #[test]
-    fn unwrap_is_recognized_as_a_success_expectation() {
-        let source = "#[test]\nfn success_test() {\n    compute().unwrap();\n}";
+    fn unwrap_without_a_value_assertion_is_reported_as_a_weak_test() {
+        let source = "#[test]\\nfn success_test() {\\n    compute().unwrap();\\n}";
         let findings = scan_source(Path::new("tests.rs"), source);
-        assert!(!findings
+        assert!(findings
             .iter()
             .any(|finding| finding.detector == "assertion-free-test"));
     }
