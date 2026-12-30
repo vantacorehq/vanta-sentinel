@@ -60,7 +60,7 @@ The score is a source-pattern triage metric, not proof that a repository is free
 
 The VSnap v1 container writes evidence through a temporary file and rename, then validates its magic, version, exact payload length, CRC32C, and SHA-256 digest on read. CRC32C detects accidental corruption; SHA-256 identifies payload content but does not authenticate its origin. Signed attestations and key management are separate implementation work.
 
-The scanner benchmark creates 512 clean Rust source fixtures, runs 25 full scans, and reports files/second plus p50/p99 latency. CI archives the release measurements from Ubuntu; values are specific to that runner.
+The scanner benchmark creates 512 clean Rust source fixtures, runs 101 full scans, and reports files/second plus p50/p99 latency. CI archives the release measurements from Ubuntu; values are specific to that runner.
 
 The scanner applies configured directory/file-name exclusions from `sentinel.toml` and implements narrow source-pattern detectors for unfinished markers, disabled TLS verification, potentially dynamic process-command construction, possible hardcoded secrets, pass-through wrappers, assertion-free Rust/Python tests, and repeated template comments (including inline comments while ignoring comment-like text inside quoted strings). Rust `unwrap()`/`expect()` calls alone do not count as test assertions; a test must contain an explicit assertion or recognized property-check operation. These are triage signals, not proof of exploitability or a substitute for language-aware analysis. The score is a source-pattern heuristic, not a calibrated measure of software quality. Wrapper and test detection is intentionally limited to supported syntactic forms; it is not a full parser.
 
