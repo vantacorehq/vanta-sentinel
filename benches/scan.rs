@@ -27,6 +27,13 @@ fn main() -> Result<()> {
         fs::write(root.join(format!("module-{index:04}.rs")), SOURCE)?;
     }
 
+    for _ in 0..5 {
+        let report = scan_path(&root)?;
+        ensure!(
+            report.files_scanned == FILES && report.findings.is_empty(),
+            "scanner warmup did not preserve the clean fixture contract"
+        );
+    }
     let mut samples = Vec::with_capacity(TRIALS);
     let started = Instant::now();
     for _ in 0..TRIALS {
