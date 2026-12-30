@@ -319,7 +319,11 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
             let mut ignored = false;
             while function_index < code_lines.len() {
                 let attribute = code_lines[function_index].trim();
-                if attribute == "#[ignore]" || attribute.starts_with("#[ignore =") { ignored = true; }
+                if attribute == "#[ignore]" || attribute.starts_with("#[ignore =")
+                    || attribute == "#[should_panic]" || attribute.starts_with("#[should_panic(")
+                {
+                    ignored = true;
+                }
                 if attribute.starts_with("fn ") || attribute.starts_with("pub fn ") { break; }
                 if !attribute.starts_with("#[") && !attribute.is_empty() { break; }
                 function_index += 1;
