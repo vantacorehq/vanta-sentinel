@@ -37,4 +37,7 @@ walkdir = "2"
 rayon = "1.10"
 tempfile = "3"
 notify = "7"
-\n[[bench]]\nname = "scan"\nharness = false\n
+
+[[bench]]
+name = "scan"
+harness = false
