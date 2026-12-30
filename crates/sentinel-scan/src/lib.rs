@@ -399,7 +399,11 @@ fn detect_python_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<
         let raw_parameters = &header[open + 1..open + 1 + close_relative];
         let mut parameters = Vec::new();
         let mut unsupported = false;
-        for parameter in raw_parameters.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+        for parameter in raw_parameters
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
             if parameter.starts_with('*') {
                 unsupported = true;
                 break;
@@ -412,7 +416,11 @@ fn detect_python_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<
                 .next()
                 .unwrap_or("")
                 .trim();
-            if name.is_empty() || !name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_') {
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+            {
                 unsupported = true;
                 break;
             }
