@@ -446,8 +446,6 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
         "prop_assert!",
         "prop_assert_eq!",
         "kani::assert",
-        "expect(",
-        "unwrap()",
         "assert.",
         "check(",
         "validate_result_references(",
