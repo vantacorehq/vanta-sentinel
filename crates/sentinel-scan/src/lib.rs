@@ -369,44 +369,43 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
         {
             continue;
         }
-        let Some(open) = trimmed.find('{') else {
-            continue;
-        };
-        let signature = &trimmed[..open];
+        let mut signature = String::new();
+        let mut body_start = None;
+        for (offset, part) in code_lines[index..].iter().enumerate() {
+            if let Some(open) = part.find('{') {
+                signature.push_str(&part[..open]);
+                body_start = Some((offset, open + 1));
+                break;
+            }
+            signature.push_str(part);
+            signature.push(' ');
+        }
+        let Some((offset, start_column)) = body_start else { continue; };
         let mut body = String::new();
         let mut depth = 0isize;
         let mut entered = false;
         let mut closed = false;
-        for (offset, part) in code_lines[index..].iter().enumerate() {
-            let segment = if offset == 0 {
-                &part[part.find('{').unwrap_or(part.len()) + 1..]
-            } else {
-                *part
-            };
-            for character in segment.chars() {
+        for (body_offset, part) in code_lines[index + offset..].iter().enumerate() {
+            let segment = if body_offset == 0 { &part[start_column..] } else { *part };
+            let mut end_column = segment.len();
+            for (column, character) in segment.char_indices() {
                 if character == '{' {
                     depth += 1;
                     entered = true;
                 } else if character == '}' {
                     depth -= 1;
                     if entered && depth == 0 {
+                        end_column = column;
                         closed = true;
                         break;
                     }
                 }
             }
-            let end = if closed {
-                segment.rfind('}').unwrap_or(segment.len())
-            } else {
-                segment.len()
-            };
-            body.push_str(&segment[..end]);
+            body.push_str(&segment[..end_column]);
             body.push(' ');
-            if closed {
-                break;
-            }
+            if closed { break; }
         }
-        if closed && call_is_parameter_passthrough(signature, &body) {
+        if closed && call_is_parameter_passthrough(&signature, &body) {
             findings.push(Finding {
                 path: path.display().to_string(),
                 line: index + 1,
