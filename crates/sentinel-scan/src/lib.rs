@@ -1033,6 +1033,33 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_adversarial_source_sweep_never_panics_or_escapes_line_bounds() {
+        let alphabet = [
+            'a', 'Z', '0', '_', ' ', '\\n', '\\r', '{', '}', '(', ')', '[', ']',
+            '/', '*', '#', '\\', '"', '\'', '`', ':', ';', ',', '雪', 'é',
+        ];
+        let mut state = 0x8f31_7a29_d4c6_b5e1u64;
+        for case in 0..2_048 {
+            let length = (case * 37) % 257;
+            let mut source = String::with_capacity(length * 4);
+            for _ in 0..length {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                source.push(alphabet[(state as usize) % alphabet.len()]);
+            }
+            for extension in ["rs", "py", "js", "go"] {
+                let path = Path::new("adversarial").with_extension(extension);
+                let findings = scan_source(&path, &source);
+                assert!(findings.iter().all(|finding| {
+                    finding.line <= source.lines().count().max(1)
+                        && finding.path == path.display().to_string()
+                }));
+            }
+        }
+    }
+
+    #[test]
     fn scan_skips_generated_directories() {
         let root = std::env::temp_dir().join(format!("sentinel-scan-{}", std::process::id()));
         let generated = root.join("target");
