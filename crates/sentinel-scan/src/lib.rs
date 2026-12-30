@@ -426,6 +426,13 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
     findings
 }
 
+fn is_test_attribute(attribute: &str) -> bool {
+    attribute == "#[test]"
+        || attribute.starts_with("#[tokio::test")
+        || attribute.starts_with("#[async_std::test")
+        || attribute == "#[rstest]"
+}
+
 fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding> {
     let mut findings = Vec::new();
     let assertions = [
@@ -441,18 +448,13 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
         "kani::assert",
         "expect(",
         "unwrap()",
-        ".success()",
-        ".failure()",
-        ".stdout(",
-        ".stderr(",
         "assert.",
         "check(",
-        "round(",
         "validate_result_references(",
     ];
     let mut index = 0;
     while index < code_lines.len() {
-        if code_lines[index].trim() == "#[test]" {
+        if is_test_attribute(code_lines[index].trim()) {
             let mut function_index = index + 1;
             let mut ignored = false;
             while function_index < code_lines.len() {
@@ -824,6 +826,24 @@ mod tests {
     #[test]
     fn detects_rust_test_without_assertions() {
         let source = "#[test]\nfn test_placeholder() { let _value = compute(); }";
+        let findings = scan_source(Path::new("tests.rs"), source);
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "assertion-free-test"));
+    }
+
+    #[test]
+    fn detects_async_rust_test_without_assertions() {
+        let source = "#[tokio::test]\nasync fn placeholder() {\n    perform_work().await;\n}";
+        let findings = scan_source(Path::new("tests.rs"), source);
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "assertion-free-test"));
+    }
+
+    #[test]
+    fn unwrap_alone_does_not_count_as_a_value_assertion() {
+        let source = "#[test]\nfn weak_test() {\n    compute().unwrap();\n}";
         let findings = scan_source(Path::new("tests.rs"), source);
         assert!(findings
             .iter()
