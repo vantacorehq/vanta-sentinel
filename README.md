@@ -11,6 +11,10 @@ Vanta Sentinel is a Rust workspace designed to connect source analysis, runtime 
 - `sentinel-watch` — child-process supervision, sensitive-path change notifications, deadline enforcement, and integrity-protected runtime evidence.
 - `sentinel-replay` — process-output observation snapshots and integrity-checked inspection.
 
+## Scanner benchmark
+
+Run `cargo bench --bench scan` to measure scanner throughput and per-trial p50/p99 latency over a deterministic 512-file fixture. CI runs the benchmark on Linux and uploads the raw output; figures are machine-specific and are not presented as universal performance claims.
+
 ## Build
 
 ```bash
