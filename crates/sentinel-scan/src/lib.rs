@@ -464,7 +464,13 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
                 {
                     ignored = true;
                 }
-                if attribute.starts_with("fn ") || attribute.starts_with("pub fn ") {
+                if attribute.starts_with("fn ")
+                    || attribute.starts_with("pub fn ")
+                    || attribute.starts_with("async fn ")
+                    || attribute.starts_with("pub async fn ")
+                    || attribute.starts_with("pub(crate) fn ")
+                    || attribute.starts_with("pub(crate) async fn ")
+                {
                     break;
                 }
                 if !attribute.starts_with("#[") && !attribute.is_empty() {
