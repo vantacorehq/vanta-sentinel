@@ -311,7 +311,7 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
 
 fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let assertions = ["assert!", "assert_eq!", "assert_ne!", "debug_assert!", "prop_assert!", "kani::assert", "expect(", "assert."];
+    let assertions = ["assert!", "assert_eq!", "assert_ne!", "assert_matches!", "assert_ok!", "assert_err!", "debug_assert!", "prop_assert!", "prop_assert_eq!", "kani::assert", "expect(", "unwrap()", ".success()", ".failure()", ".stdout(", ".stderr(", "assert."];
     let mut index = 0;
     while index < code_lines.len() {
         if code_lines[index].trim() == "#[test]" {
