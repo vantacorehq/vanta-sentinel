@@ -612,7 +612,11 @@ fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
         if comment.len() < 20 || !comment.chars().any(char::is_alphanumeric) {
             continue;
         }
-        let normalized = comment.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+        let normalized = comment
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
         let count = seen.entry(normalized).or_default();
         *count += 1;
         if *count == 3 {
