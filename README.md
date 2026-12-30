@@ -34,7 +34,7 @@ cargo run -- record --output incident.vsnap --policy sentinel.toml -- command ar
 cargo run -- inspect incident.vsnap
 cargo run -- verify incident.vsnap
 cargo run -- replay incident.vsnap
-cargo run -- watch --events-output process-events.vsnap --timeout-ms 30000 --policy sentinel.toml -- command arg1
+cargo run -- watch --kill-on-leak --events-output process-events.vsnap --timeout-ms 30000 --policy sentinel.toml -- command arg1
 ```
 
 ## Supply-chain and release verification
