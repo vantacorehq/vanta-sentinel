@@ -325,9 +325,24 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
                 function_index += 1;
             }
             if function_index < code_lines.len() && !ignored {
-                let body = code_lines[function_index..].iter().take_while(|line| {
-                    !line.contains("}") || line.contains("{") && line.find('{') < line.find('}')
-                }).copied().collect::<Vec<_>>().join(" ");
+                let mut body = String::new();
+                let mut depth = 0isize;
+                let mut entered = false;
+                for part in &code_lines[function_index..] {
+                    for character in part.chars() {
+                        if character == '{' {
+                            depth += 1;
+                            entered = true;
+                        } else if character == '}' {
+                            depth -= 1;
+                        }
+                    }
+                    body.push_str(part);
+                    body.push(' ');
+                    if entered && depth == 0 {
+                        break;
+                    }
+                }
                 if !assertions.iter().any(|needle| body.contains(needle)) {
                     findings.push(Finding {
                         path: path.display().to_string(),
@@ -550,6 +565,13 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn assertion_detector_tracks_nested_blocks_until_function_end() {
+        let source = "#[test]\nfn nested() {\n    if true {\n        let value = 1;\n    }\n    assert_eq!(value, 1);\n}";
+        let findings = scan_source(Path::new("nested.rs"), source);
+        assert!(!findings.iter().any(|finding| finding.detector == "assertion-free-test"));
+    }
+
     fn detects_rust_test_without_assertions() {
         let source = "#[test]\nfn test_placeholder() { let _value = compute(); }";
         let findings = scan_source(Path::new("tests.rs"), source);
