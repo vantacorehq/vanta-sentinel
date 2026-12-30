@@ -7,7 +7,7 @@ use std::{
 };
 
 const FILES: usize = 512;
-const TRIALS: usize = 25;
+const TRIALS: usize = 101;
 const SOURCE: &str =
     "pub fn transform(value: u64) -> u64 { value.wrapping_mul(0x9e3779b97f4a7c15) }\n";
 
