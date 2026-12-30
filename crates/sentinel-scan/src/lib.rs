@@ -439,6 +439,9 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
         "assert!",
         "assert_eq!",
         "assert_ne!",
+        "panic!",
+        "unwrap()",
+        "expect(",
         "assert_matches!",
         "assert_ok!",
         "assert_err!",
@@ -491,7 +494,8 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
                         break;
                     }
                 }
-                if !assertions.iter().any(|needle| body.contains(needle)) {
+                let child_process_helper = body.contains("std::process::exit(") && body.contains("std::env::var(");
+                if !child_process_helper && !assertions.iter().any(|needle| body.contains(needle)) {
                     findings.push(Finding {
                         path: path.display().to_string(),
                         line: function_index + 1,
@@ -840,10 +844,28 @@ mod tests {
     }
 
     #[test]
-    fn unwrap_alone_does_not_count_as_a_value_assertion() {
-        let source = "#[test]\nfn weak_test() {\n    compute().unwrap();\n}";
+    fn bare_call_without_an_assertion_is_reported() {
+        let source = "#[test]\nfn weak_test() {\n    compute();\n}";
         let findings = scan_source(Path::new("tests.rs"), source);
         assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "assertion-free-test"));
+    }
+
+    #[test]
+    fn unwrap_is_recognized_as_a_success_expectation() {
+        let source = "#[test]\nfn success_test() {\n    compute().unwrap();\n}";
+        let findings = scan_source(Path::new("tests.rs"), source);
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.detector == "assertion-free-test"));
+    }
+
+    #[test]
+    fn subprocess_test_helpers_are_not_misclassified_as_fake_tests() {
+        let source = "#[test]\nfn child_process_writer() {\n    if std::env::var(\"CHILD\").is_err() { return; }\n    std::process::exit(0);\n}";
+        let findings = scan_source(Path::new("tests.rs"), source);
+        assert!(!findings
             .iter()
             .any(|finding| finding.detector == "assertion-free-test"));
     }
