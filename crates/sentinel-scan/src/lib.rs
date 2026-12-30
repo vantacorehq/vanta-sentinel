@@ -383,6 +383,9 @@ fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (index, line) in source.lines().enumerate() {
         let trimmed = line.trim();
+        if trimmed.starts_with("///") || trimmed.starts_with("//!") || trimmed.starts_with("/**") {
+            continue;
+        }
         let comment = if let Some(value) = trimmed.strip_prefix("//") {
             value.trim()
         } else if let Some(value) = trimmed.strip_prefix("/*") {
@@ -390,7 +393,9 @@ fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
         } else if hash_comments {
             trimmed.strip_prefix('#').unwrap_or("").trim()
         } else { "" };
-        if comment.len() < 20 || comment.is_empty() { continue; }
+        if comment.len() < 20 || comment.is_empty()
+            || !comment.chars().any(char::is_alphanumeric)
+        { continue; }
         let count = seen.entry(comment.to_ascii_lowercase()).or_default();
         *count += 1;
         if *count == 3 {
