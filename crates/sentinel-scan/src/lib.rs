@@ -541,6 +541,59 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
     findings
 }
 
+fn line_comment(line: &str, hash_comments: bool) -> Option<&str> {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut characters = line.char_indices().peekable();
+    while let Some((index, character)) = characters.next() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\\\' {
+                escaped = true;
+            } else if character == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(character, '"' | '\'' | '`') {
+            // Rust lifetimes are not string literals; only enter single-quote
+            // mode when a closing quote exists on this same line.
+            if character != '\'' || line[index + character.len_utf8()..].contains('\'') {
+                quote = Some(character);
+            }
+            continue;
+        }
+        if character == '/' {
+            if let Some((_, next)) = characters.peek() {
+                if *next == '/' {
+                    let comment = &line[index + 2..];
+                    if comment.starts_with('/') || comment.starts_with('!') {
+                        return None;
+                    }
+                    return Some(comment.trim());
+                }
+                if *next == '*' {
+                    let comment_start = index + 2;
+                    let comment = &line[comment_start..];
+                    let comment = comment.split("*/").next().unwrap_or(comment);
+                    if comment.starts_with('*') {
+                        return None;
+                    }
+                    return Some(comment.trim());
+                }
+            }
+        }
+        if hash_comments && character == '#' {
+            if index == 0 && line.starts_with("#!") {
+                return None;
+            }
+            return Some(line[index + 1..].trim());
+        }
+    }
+    None
+}
+
 fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
     let extension = path
         .extension()
@@ -553,23 +606,14 @@ fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
     let mut seen = HashMap::<String, usize>::new();
     let mut findings = Vec::new();
     for (index, line) in source.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("///") || trimmed.starts_with("//!") || trimmed.starts_with("/**") {
+        let Some(comment) = line_comment(line, hash_comments) else {
             continue;
-        }
-        let comment = if let Some(value) = trimmed.strip_prefix("//") {
-            value.trim()
-        } else if let Some(value) = trimmed.strip_prefix("/*") {
-            value.trim().trim_end_matches("*/").trim()
-        } else if hash_comments {
-            trimmed.strip_prefix('#').unwrap_or("").trim()
-        } else {
-            ""
         };
-        if comment.len() < 20 || comment.is_empty() || !comment.chars().any(char::is_alphanumeric) {
+        if comment.len() < 20 || !comment.chars().any(char::is_alphanumeric) {
             continue;
         }
-        let count = seen.entry(comment.to_ascii_lowercase()).or_default();
+        let normalized = comment.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+        let count = seen.entry(normalized).or_default();
         *count += 1;
         if *count == 3 {
             findings.push(Finding {
@@ -875,6 +919,33 @@ mod tests {
     fn detects_repeated_template_comments() {
         let source = "// This function handles the operation\n// This function handles the operation\n// This function handles the operation\n";
         let findings = scan_source(Path::new("comments.rs"), source);
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "repeated-template-comment"));
+    }
+
+    #[test]
+    fn detects_repeated_inline_comments_without_matching_comment_text_in_strings() {
+        let source = r#"
+            let first = "https://example.invalid/path";
+            let a = 1; // generated operation follows the shared template
+            let b = 2; // generated operation follows the shared template
+            let c = 3; // generated operation follows the shared template
+        "#;
+        let findings = scan_source(Path::new("comments.rs"), source);
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.detector == "repeated-template-comment")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn detects_repeated_hash_comments_and_ignores_shebang() {
+        let source = "#!/usr/bin/env python3\n# generated operation follows the shared template\n# generated operation follows the shared template\n# generated operation follows the shared template\n";
+        let findings = scan_source(Path::new("comments.py"), source);
         assert!(findings
             .iter()
             .any(|finding| finding.detector == "repeated-template-comment"));
