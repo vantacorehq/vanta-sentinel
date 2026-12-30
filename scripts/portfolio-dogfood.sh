@@ -46,6 +46,7 @@ import sys
 root = pathlib.Path(sys.argv[1])
 repositories = sys.argv[2:]
 failed = False
+total_files = total_loc = total_bytes = total_findings = 0
 print("repository\tslop_score\tfiles\tloc\tbytes\tfindings")
 for name in repositories:
     report_path = root / f"{name}.json"
@@ -61,12 +62,19 @@ for name in repositories:
         continue
     findings = report.get("findings", [])
     score = float(report.get("score", 100.0))
-    print(f"{name}\t{score:.2f}%\t{report.get('files_scanned', 0)}\t{report.get('lines_scanned', 0)}\t{report.get('bytes_scanned', 0)}\t{len(findings)}")
+    files = int(report.get("files_scanned", 0))
+    loc = int(report.get("lines_scanned", 0))
+    byte_count = int(report.get("bytes_scanned", 0))
+    total_files += files
+    total_loc += loc
+    total_bytes += byte_count
+    total_findings += len(findings)
+    print(f"{name}\t{score:.2f}%\t{files}\t{loc}\t{byte_count}\t{len(findings)}")
     for finding in findings:
         print(f"  {finding.get('path')}:{finding.get('line')} [{finding.get('detector')}] {finding.get('message')}")
     if score != 0.0 or findings:
         failed = True
-print(f"TOTAL\\t-\\t{total_files}\\t{total_loc}\\t{total_bytes}\\t{total_findings}")
+print(f"TOTAL\t-\t{total_files}\t{total_loc}\t{total_bytes}\t{total_findings}")
 sys.exit(1 if failed else 0)
 PY
 summary_status=$?
