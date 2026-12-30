@@ -549,7 +549,7 @@ fn line_comment(line: &str, hash_comments: bool) -> Option<&str> {
         if let Some(delimiter) = quote {
             if escaped {
                 escaped = false;
-            } else if character == '\\\\' {
+            } else if character == '\\' {
                 escaped = true;
             } else if character == delimiter {
                 quote = None;
