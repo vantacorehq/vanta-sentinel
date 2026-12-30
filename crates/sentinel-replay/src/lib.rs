@@ -273,7 +273,7 @@ mod tests {
             }]
         });
         sentinel_core::snapshot::write(&path, &serde_json::to_vec(&evidence).unwrap()).unwrap();
-        replay(&path).unwrap();
+        assert!(replay(&path).is_ok());
         let _ = std::fs::remove_file(path);
     }
 
