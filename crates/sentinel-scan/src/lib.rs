@@ -934,15 +934,11 @@ mod tests {
     #[test]
     fn detects_repeated_inline_comments_without_matching_comment_text_in_strings() {
         let source = concat!(
-            "let first = \"https:", "/", "/example.invalid/path\";\\n",
-            "let a = 1; /", "/ generated operation follows the shared template\\n",
-            "let b = 2; /", "/ generated operation follows the shared template\\n",
-            "let c = 3; /", "/ generated operation follows the shared template\\n",
+            "let first = \"https:", "/", "/example.invalid/path\";\n",
+            "let a = 1; /", "/ generated operation follows the shared template\n",
+            "let b = 2; /", "/ generated operation follows the shared template\n",
+            "let c = 3; /", "/ generated operation follows the shared template\n",
         );
-            let a = 1; // generated operation follows the shared template
-            let b = 2; // generated operation follows the shared template
-            let c = 3; // generated operation follows the shared template
-        "#;
         let findings = scan_source(Path::new("comments.rs"), source);
         assert_eq!(
             findings
