@@ -46,22 +46,22 @@ import sys
 root = pathlib.Path(sys.argv[1])
 repositories = sys.argv[2:]
 failed = False
-print("repository\tslop_score\tfiles\tbytes\tfindings")
+print("repository\tslop_score\tfiles\tloc\tbytes\tfindings")
 for name in repositories:
     report_path = root / f"{name}.json"
     if not report_path.is_file():
-        print(f"{name}\tERROR\t-\t-\tmissing report")
+        print(f"{name}\tERROR\t-\t-\t-\tmissing report")
         failed = True
         continue
     try:
         report = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        print(f"{name}\tERROR\t-\t-\t{error}")
+        print(f"{name}\tERROR\t-\t-\t-\t{error}")
         failed = True
         continue
     findings = report.get("findings", [])
     score = float(report.get("score", 100.0))
-    print(f"{name}\t{score:.2f}%\t{report.get('files_scanned', 0)}\t{report.get('bytes_scanned', 0)}\t{len(findings)}")
+    print(f"{name}\t{score:.2f}%\t{report.get('files_scanned', 0)}\t{report.get('lines_scanned', 0)}\t{report.get('bytes_scanned', 0)}\t{len(findings)}")
     for finding in findings:
         print(f"  {finding.get('path')}:{finding.get('line')} [{finding.get('detector')}] {finding.get('message')}")
     if score != 0.0 or findings:
