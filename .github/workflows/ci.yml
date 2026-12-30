@@ -37,4 +37,6 @@ jobs:
           retention-days: 30
 
       - name: Generate and validate dependency SBOM
-        run: python3 scripts/generate_sbom.py | python3 -m json.tool > /dev/null
+        run: |
+          python -m py_compile scripts/generate_sbom.py
+          python -c "import json, subprocess, sys; json.loads(subprocess.check_output([sys.executable, 'scripts/generate_sbom.py']))"
