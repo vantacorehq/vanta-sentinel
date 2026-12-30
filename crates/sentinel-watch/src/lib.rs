@@ -128,7 +128,13 @@ fn push_event(
     subject: String,
     detail: String,
 ) {
-    if kind == EventKind::ProcessExit && events.len() < MAX_WATCH_EVENTS {
+    let process_exit = kind == EventKind::ProcessExit;
+    let limit = if process_exit {
+        MAX_WATCH_EVENTS
+    } else {
+        MAX_WATCH_EVENTS - 2
+    };
+    if events.len() < limit {
         events.push(Event {
             sequence: events.len() as u64,
             timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
@@ -137,16 +143,7 @@ fn push_event(
             subject,
             detail,
         });
-    } else if events.len() < MAX_WATCH_EVENTS - 2 {
-        events.push(Event {
-            sequence: events.len() as u64,
-            timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
-            process_id,
-            kind,
-            subject,
-            detail,
-        });
-    } else if events.len() == MAX_WATCH_EVENTS - 2 {
+    } else if !process_exit && events.len() == MAX_WATCH_EVENTS - 2 {
         events.push(Event {
             sequence: events.len() as u64,
             timestamp_unix_ns: timestamp_ns().unwrap_or_default(),
