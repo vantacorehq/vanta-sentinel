@@ -62,6 +62,16 @@ enum Command {
     },
 }
 
+fn expand_sensitive_path(value: &str) -> PathBuf {
+    let Some(relative) = value.strip_prefix("~/") else {
+        return PathBuf::from(value);
+    };
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"));
+    home.map(|directory| PathBuf::from(directory).join(relative))
+        .unwrap_or_else(|| PathBuf::from(value))
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Scan {
@@ -136,7 +146,7 @@ fn main() -> Result<()> {
                         .watch
                         .sensitive_paths
                         .iter()
-                        .map(PathBuf::from)
+                        .map(|path| expand_sensitive_path(path))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -150,4 +160,29 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_home_relative_sensitive_paths() {
+        let expanded = expand_sensitive_path("~/keys/id.json");
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            assert_eq!(expanded, PathBuf::from(home).join("keys/id.json"));
+        } else {
+            assert_eq!(expanded, PathBuf::from("~/keys/id.json"));
+        }
+    }
+
+    #[test]
+    fn preserves_absolute_and_project_relative_sensitive_paths() {
+        assert_eq!(expand_sensitive_path(".env"), PathBuf::from(".env"));
+        let absolute = std::env::temp_dir().join("sentinel-key");
+        assert_eq!(
+            expand_sensitive_path(absolute.to_str().unwrap()),
+            absolute
+        );
+    }
 }
