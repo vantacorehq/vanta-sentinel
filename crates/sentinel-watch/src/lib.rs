@@ -1,5 +1,9 @@
 use anyhow::{bail, Context, Result};
 use notify::{EventKind as NotifyEventKind, RecursiveMode, Watcher};
+use sentinel_core::{
+    event::{Event, EventKind},
+    snapshot,
+};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -10,10 +14,6 @@ use std::{
         Arc,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
-use sentinel_core::{
-    event::{Event, EventKind},
-    snapshot,
 };
 
 const MAX_WATCH_EVENTS: usize = 100_000;
@@ -47,7 +47,12 @@ fn watch_root(path: &Path) -> Result<PathBuf> {
     }
     let mut root = absolute.clone();
     while !root.exists() {
-        if !root.pop() { bail!("cannot find an existing parent for sensitive path {}", path.display()); }
+        if !root.pop() {
+            bail!(
+                "cannot find an existing parent for sensitive path {}",
+                path.display()
+            );
+        }
     }
     if root.is_file() {
         root.pop();
@@ -63,20 +68,27 @@ fn target_matches(target: &WatchTarget, path: &Path) -> bool {
 }
 
 type FsReceiver = Receiver<notify::Result<notify::Event>>;
-type PathMonitor = (Option<notify::RecommendedWatcher>, Option<FsReceiver>, Vec<WatchTarget>, Arc<AtomicU64>);
+type PathMonitor = (
+    Option<notify::RecommendedWatcher>,
+    Option<FsReceiver>,
+    Vec<WatchTarget>,
+    Arc<AtomicU64>,
+);
 
 fn start_path_monitor(paths: &[PathBuf]) -> Result<PathMonitor> {
     let lost = Arc::new(AtomicU64::new(0));
     if paths.is_empty() {
         return Ok((None, None, Vec::new(), lost));
     }
-    let (sender, receiver) = mpsc::sync_channel::<notify::Result<notify::Event>>(WATCH_QUEUE_CAPACITY);
+    let (sender, receiver) =
+        mpsc::sync_channel::<notify::Result<notify::Event>>(WATCH_QUEUE_CAPACITY);
     let dropped = Arc::clone(&lost);
     let mut watcher = notify::recommended_watcher(move |event| {
         if let Err(TrySendError::Full(_)) = sender.try_send(event) {
             dropped.fetch_add(1, Ordering::Relaxed);
         }
-    }).context("creating filesystem notification backend")?;
+    })
+    .context("creating filesystem notification backend")?;
 
     let mut targets = Vec::new();
     let mut roots: Vec<(PathBuf, bool)> = Vec::new();
@@ -89,18 +101,33 @@ fn start_path_monitor(paths: &[PathBuf]) -> Result<PathMonitor> {
         } else {
             roots.push((root, recursive));
         }
-        targets.push(WatchTarget { path: absolute, recursive });
+        targets.push(WatchTarget {
+            path: absolute,
+            recursive,
+        });
     }
     for (root, recursive) in roots {
-        watcher.watch(
-            &root,
-            if recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive },
-        ).with_context(|| format!("watching sensitive path {}", root.display()))?;
+        watcher
+            .watch(
+                &root,
+                if recursive {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                },
+            )
+            .with_context(|| format!("watching sensitive path {}", root.display()))?;
     }
     Ok((Some(watcher), Some(receiver), targets, lost))
 }
 
-fn push_event(events: &mut Vec<Event>, process_id: u32, kind: EventKind, subject: String, detail: String) {
+fn push_event(
+    events: &mut Vec<Event>,
+    process_id: u32,
+    kind: EventKind,
+    subject: String,
+    detail: String,
+) {
     if kind == EventKind::ProcessExit && events.len() < MAX_WATCH_EVENTS {
         events.push(Event {
             sequence: events.len() as u64,
@@ -143,9 +170,13 @@ fn drain_filesystem_events(
             Ok(event) => {
                 let change = matches!(
                     &event.kind,
-                    NotifyEventKind::Create(_) | NotifyEventKind::Modify(_) | NotifyEventKind::Remove(_)
+                    NotifyEventKind::Create(_)
+                        | NotifyEventKind::Modify(_)
+                        | NotifyEventKind::Remove(_)
                 );
-                if !change { continue; }
+                if !change {
+                    continue;
+                }
                 for path in event.paths {
                     let path = match absolute_path(&path) {
                         Ok(path) => path,
@@ -198,8 +229,13 @@ pub fn watch(
     }
 
     let (watcher, receiver, targets, lost) = start_path_monitor(sensitive_paths)?;
-    let deadline = timeout.map(|duration| Instant::now().checked_add(duration)
-        .context("supervision timeout is too large")).transpose()?;
+    let deadline = timeout
+        .map(|duration| {
+            Instant::now()
+                .checked_add(duration)
+                .context("supervision timeout is too large")
+        })
+        .transpose()?;
     let started = timestamp_ns()?;
     let mut child = Command::new(program)
         .args(args)
@@ -219,38 +255,52 @@ pub fn watch(
         if let (Some(receiver), Some(_watcher)) = (&receiver, &watcher) {
             drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
         }
-        if kill_on_leak && events.iter().any(|event| event.kind == EventKind::FileChange || event.kind == EventKind::CaptureGap) {
+        if kill_on_leak
+            && events.iter().any(|event| {
+                event.kind == EventKind::FileChange || event.kind == EventKind::CaptureGap
+            })
+        {
             match child.kill() {
                 Ok(()) => {
-                    let status = child.wait().with_context(|| format!("reaping policy-terminated process {program}"))?;
+                    let status = child
+                        .wait()
+                        .with_context(|| format!("reaping policy-terminated process {program}"))?;
                     break (status, false, true);
                 }
                 Err(kill_error) => {
-                    if let Some(status) = child.try_wait()
-                        .with_context(|| format!("checking process {program} after policy termination race"))?
-                    {
+                    if let Some(status) = child.try_wait().with_context(|| {
+                        format!("checking process {program} after policy termination race")
+                    })? {
                         break (status, false, true);
                     }
-                    return Err(kill_error).with_context(|| format!("terminating policy-violating process {program}"));
+                    return Err(kill_error).with_context(|| {
+                        format!("terminating policy-violating process {program}")
+                    });
                 }
             }
         }
-        if let Some(status) = child.try_wait().with_context(|| format!("polling {program}"))? {
+        if let Some(status) = child
+            .try_wait()
+            .with_context(|| format!("polling {program}"))?
+        {
             break (status, false, false);
         }
         if deadline.is_some_and(|limit| Instant::now() >= limit) {
             match child.kill() {
                 Ok(()) => {
-                    let status = child.wait().with_context(|| format!("reaping timed-out process {program}"))?;
+                    let status = child
+                        .wait()
+                        .with_context(|| format!("reaping timed-out process {program}"))?;
                     break (status, true, false);
                 }
                 Err(kill_error) => {
-                    if let Some(status) = child.try_wait()
-                        .with_context(|| format!("checking process {program} after termination race"))?
-                    {
+                    if let Some(status) = child.try_wait().with_context(|| {
+                        format!("checking process {program} after termination race")
+                    })? {
                         break (status, false, false);
                     }
-                    return Err(kill_error).with_context(|| format!("terminating timed-out process {program}"));
+                    return Err(kill_error)
+                        .with_context(|| format!("terminating timed-out process {program}"));
                 }
             }
         }
@@ -260,14 +310,20 @@ pub fn watch(
         drain_filesystem_events(receiver, &targets, &lost, process_id, &mut events);
     }
     policy_violation |= kill_on_leak
-        && events.iter().any(|event| event.kind == EventKind::FileChange || event.kind == EventKind::CaptureGap);
+        && events.iter().any(|event| {
+            event.kind == EventKind::FileChange || event.kind == EventKind::CaptureGap
+        });
     let finished = timestamp_ns()?;
     push_event(
         &mut events,
         process_id,
         EventKind::ProcessExit,
         program.clone(),
-        format!("success={} code={:?} timed_out={timed_out} policy_violation={policy_violation}", status.success(), status.code()),
+        format!(
+            "success={} code={:?} timed_out={timed_out} policy_violation={policy_violation}",
+            status.success(),
+            status.code()
+        ),
     );
 
     if let Some(path) = evidence_path {
@@ -333,31 +389,50 @@ mod tests {
             Some(&evidence_path),
             Some(Duration::from_secs(5)),
             &[root.clone()],
-        ).unwrap();
+        )
+        .unwrap();
         writer.join().unwrap();
 
         let payload = snapshot::read_payload(&evidence_path).unwrap();
         let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-        assert!(evidence["events"].as_array().unwrap().iter()
+        assert!(evidence["events"]
+            .as_array()
+            .unwrap()
+            .iter()
             .any(|event| event["kind"] == "file_change"
-                && event["subject"].as_str().is_some_and(|path| path.ends_with("credential-file"))));
+                && event["subject"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with("credential-file"))));
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn matches_exact_sensitive_files_and_nested_directory_events() {
-        let file = WatchTarget { path: PathBuf::from("/workspace/.env"), recursive: false };
-        let directory = WatchTarget { path: PathBuf::from("/workspace/.ssh"), recursive: true };
+        let file = WatchTarget {
+            path: PathBuf::from("/workspace/.env"),
+            recursive: false,
+        };
+        let directory = WatchTarget {
+            path: PathBuf::from("/workspace/.ssh"),
+            recursive: true,
+        };
         assert!(target_matches(&file, Path::new("/workspace/.env")));
         assert!(!target_matches(&file, Path::new("/workspace/.env.backup")));
-        assert!(target_matches(&directory, Path::new("/workspace/.ssh/id_ed25519")));
-        assert!(!target_matches(&directory, Path::new("/workspace/ssh-copy")));
+        assert!(target_matches(
+            &directory,
+            Path::new("/workspace/.ssh/id_ed25519")
+        ));
+        assert!(!target_matches(
+            &directory,
+            Path::new("/workspace/ssh-copy")
+        ));
     }
 
     #[test]
     fn timeout_terminates_child_and_persists_exit_evidence() {
         let executable = std::env::current_exe().unwrap();
-        let path = std::env::temp_dir().join(format!("sentinel-timeout-{}.vsnap", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("sentinel-timeout-{}.vsnap", std::process::id()));
         let command = vec![
             executable.to_string_lossy().into_owned(),
             "--ignored".into(),
@@ -372,21 +447,37 @@ mod tests {
             Some(Duration::from_millis(50)),
             &[],
         );
-        assert!(result.unwrap_err().to_string().contains("supervision timeout"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("supervision timeout"));
         let payload = snapshot::read_payload(&path).unwrap();
         let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-        assert!(evidence["events"].as_array().unwrap().iter()
+        assert!(evidence["events"]
+            .as_array()
+            .unwrap()
+            .iter()
             .any(|event| event["kind"] == "process_exit"
-                && event["detail"].as_str().is_some_and(|detail| detail.contains("timed_out=true"))));
+                && event["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("timed_out=true"))));
         let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn records_process_start_and_exit_events() {
         let executable = std::env::current_exe().unwrap();
-        let path = std::env::temp_dir().join(format!("sentinel-watch-{}.vsnap", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("sentinel-watch-{}.vsnap", std::process::id()));
         let command = vec![executable.to_string_lossy().into_owned(), "--list".into()];
-        watch(&command, false, Some(&path), Some(Duration::from_secs(10)), &[]).unwrap();
+        watch(
+            &command,
+            false,
+            Some(&path),
+            Some(Duration::from_secs(10)),
+            &[],
+        )
+        .unwrap();
 
         let payload = snapshot::read_payload(&path).unwrap();
         let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
@@ -424,19 +515,30 @@ mod tests {
             &[root.clone()],
         );
         writer.join().unwrap();
-        assert!(result.unwrap_err().to_string().contains("sensitive-path change"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("sensitive-path change"));
 
         let payload = snapshot::read_payload(&evidence_path).unwrap();
         let evidence: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-        assert!(evidence["events"].as_array().unwrap().iter()
+        assert!(evidence["events"]
+            .as_array()
+            .unwrap()
+            .iter()
             .any(|event| event["kind"] == "process_exit"
-                && event["detail"].as_str().is_some_and(|detail| detail.contains("policy_violation=true"))));
+                && event["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("policy_violation=true"))));
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn requires_sensitive_paths_for_kill_on_leak() {
         let result = watch(&["not-started".into()], true, None, None, &[]);
-        assert!(result.unwrap_err().to_string().contains("configured sensitive path"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("configured sensitive path"));
     }
 }

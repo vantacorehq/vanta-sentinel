@@ -31,9 +31,19 @@ struct CaptureEnvelope {
 
 fn redact_argv(command: &[String]) -> Vec<String> {
     let sensitive = [
-        "password", "passwd", "secret", "secret-key", "private-key",
-        "token", "access-token", "access_token", "auth-token", "auth_token",
-        "api-key", "api_key", "access-key",
+        "password",
+        "passwd",
+        "secret",
+        "secret-key",
+        "private-key",
+        "token",
+        "access-token",
+        "access_token",
+        "auth-token",
+        "auth_token",
+        "api-key",
+        "api_key",
+        "access-key",
     ];
     let mut redact_next = false;
     let mut redacted = Vec::with_capacity(command.len());
@@ -46,12 +56,18 @@ fn redact_argv(command: &[String]) -> Vec<String> {
         let lower = argument.to_ascii_lowercase();
         if let Some((key, _)) = lower.split_once('=') {
             if sensitive.iter().any(|marker| key.contains(marker)) {
-                let original_key = argument.split_once('=').map(|(key, _)| key).unwrap_or(argument);
+                let original_key = argument
+                    .split_once('=')
+                    .map(|(key, _)| key)
+                    .unwrap_or(argument);
                 redacted.push(format!("{original_key}=<redacted>"));
                 continue;
             }
         }
-        if sensitive.iter().any(|marker| lower == format!("--{marker}") || lower == format!("-{marker}")) {
+        if sensitive
+            .iter()
+            .any(|marker| lower == format!("--{marker}") || lower == format!("-{marker}"))
+        {
             redacted.push(argument.clone());
             redact_next = true;
         } else {
@@ -67,14 +83,20 @@ fn read_capture<R: Read>(mut reader: R, limit: usize) -> Result<(String, u64, bo
     let mut buffer = [0u8; 8192];
     loop {
         let read = reader.read(&mut buffer)?;
-        if read == 0 { break; }
+        if read == 0 {
+            break;
+        }
         total = total.saturating_add(read as u64);
         let remaining = limit.saturating_sub(captured.len());
         let keep = remaining.min(read);
         captured.extend_from_slice(&buffer[..keep]);
     }
     let truncated = total > captured.len() as u64;
-    Ok((String::from_utf8_lossy(&captured).into_owned(), total, truncated))
+    Ok((
+        String::from_utf8_lossy(&captured).into_owned(),
+        total,
+        truncated,
+    ))
 }
 
 pub fn record(output: &Path, command: &[String]) -> Result<()> {
@@ -91,10 +113,16 @@ pub fn record_with_policy(
     max_snapshot_bytes: u64,
     redact_environment: bool,
 ) -> Result<()> {
-    anyhow::ensure!(max_snapshot_bytes > 0, "snapshot capture limit must be greater than zero");
-    anyhow::ensure!(max_snapshot_bytes <= 64 * 1024 * 1024, "snapshot capture limit exceeds VSnap maximum");
-    let stream_limit = usize::try_from(max_snapshot_bytes / 2)
-        .context("capture limit exceeds address space")?;
+    anyhow::ensure!(
+        max_snapshot_bytes > 0,
+        "snapshot capture limit must be greater than zero"
+    );
+    anyhow::ensure!(
+        max_snapshot_bytes <= 64 * 1024 * 1024,
+        "snapshot capture limit exceeds VSnap maximum"
+    );
+    let stream_limit =
+        usize::try_from(max_snapshot_bytes / 2).context("capture limit exceeds address space")?;
     let (program, args) = command.split_first().context("missing command")?;
     let environment = if redact_environment {
         None
@@ -105,7 +133,10 @@ pub fn record_with_policy(
             let key = key.to_string_lossy().into_owned();
             let value = value.to_string_lossy().into_owned();
             total = total.saturating_add(key.len()).saturating_add(value.len());
-            anyhow::ensure!(total <= 1024 * 1024, "captured environment exceeds 1 MiB limit");
+            anyhow::ensure!(
+                total <= 1024 * 1024,
+                "captured environment exceeds 1 MiB limit"
+            );
             values.insert(key, value);
         }
         Some(values)
@@ -120,16 +151,22 @@ pub fn record_with_policy(
 
     let stdout = child.stdout.take().context("capturing child stdout")?;
     let stderr = child.stderr.take().context("capturing child stderr")?;
-    let stdout_reader = thread::Builder::new().name("sentinel-stdout-capture".into())
+    let stdout_reader = thread::Builder::new()
+        .name("sentinel-stdout-capture".into())
         .spawn(move || read_capture(stdout, stream_limit))?;
-    let stderr_reader = thread::Builder::new().name("sentinel-stderr-capture".into())
+    let stderr_reader = thread::Builder::new()
+        .name("sentinel-stderr-capture".into())
         .spawn(move || read_capture(stderr, stream_limit))?;
 
-    let status = child.wait().with_context(|| format!("waiting for {program}"))?;
+    let status = child
+        .wait()
+        .with_context(|| format!("waiting for {program}"))?;
     let (stdout, stdout_total_bytes, stdout_truncated) = stdout_reader
-        .join().map_err(|_| anyhow::anyhow!("stdout capture thread panicked"))??;
+        .join()
+        .map_err(|_| anyhow::anyhow!("stdout capture thread panicked"))??;
     let (stderr, stderr_total_bytes, stderr_truncated) = stderr_reader
-        .join().map_err(|_| anyhow::anyhow!("stderr capture thread panicked"))??;
+        .join()
+        .map_err(|_| anyhow::anyhow!("stderr capture thread panicked"))??;
 
     let envelope = CaptureEnvelope {
         format: "vanta-sentinel-process-observation-v1",
@@ -149,8 +186,10 @@ pub fn record_with_policy(
         replay_class: "output-observation-only",
     };
     let payload = serde_json::to_vec(&envelope)?;
-    anyhow::ensure!(payload.len() as u64 <= max_snapshot_bytes,
-        "captured evidence exceeds configured snapshot limit");
+    anyhow::ensure!(
+        payload.len() as u64 <= max_snapshot_bytes,
+        "captured evidence exceeds configured snapshot limit"
+    );
     sentinel_core::snapshot::write(output, &payload)?;
     Ok(())
 }
@@ -160,14 +199,27 @@ pub fn replay(snapshot: &Path) -> Result<()> {
     let value: serde_json::Value = serde_json::from_slice(&payload)?;
     if value["replay_class"] == "output-observation-only" {
         println!("Captured command: {}", value["argv"]);
-        println!("Exit code: {}  success={}  status={}", value["status_code"], value["success"], value["status_debug"]);
-        println!("--- stdout ---\n{}", value["stdout"].as_str().unwrap_or_default());
-        println!("--- stderr ---\n{}", value["stderr"].as_str().unwrap_or_default());
+        println!(
+            "Exit code: {}  success={}  status={}",
+            value["status_code"], value["success"], value["status_debug"]
+        );
+        println!(
+            "--- stdout ---\n{}",
+            value["stdout"].as_str().unwrap_or_default()
+        );
+        println!(
+            "--- stderr ---\n{}",
+            value["stderr"].as_str().unwrap_or_default()
+        );
         if value["stdout_truncated"] == true || value["stderr_truncated"] == true {
-            eprintln!("Capture truncated: stdout={} bytes, stderr={} bytes",
-                value["stdout_total_bytes"], value["stderr_total_bytes"]);
+            eprintln!(
+                "Capture truncated: stdout={} bytes, stderr={} bytes",
+                value["stdout_total_bytes"], value["stderr_total_bytes"]
+            );
         }
-        eprintln!("Observation replay only; this does not re-execute the process deterministically.");
+        eprintln!(
+            "Observation replay only; this does not re-execute the process deterministically."
+        );
         return Ok(());
     }
 
@@ -177,7 +229,9 @@ pub fn replay(snapshot: &Path) -> Result<()> {
         println!("Runtime evidence: {}", value["format"]);
         println!("Started: {}", value["started_unix_ns"]);
         println!("Finished: {}", value["finished_unix_ns"]);
-        let events = value["events"].as_array().context("runtime evidence has no event array")?;
+        let events = value["events"]
+            .as_array()
+            .context("runtime evidence has no event array")?;
         for event in events {
             println!(
                 "#{:>6} ts={} pid={} kind={} subject={} detail={}",
@@ -201,7 +255,10 @@ mod tests {
 
     #[test]
     fn replay_accepts_runtime_event_evidence() {
-        let path = std::env::temp_dir().join(format!("sentinel-runtime-replay-{}.vsnap", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "sentinel-runtime-replay-{}.vsnap",
+            std::process::id()
+        ));
         let evidence = serde_json::json!({
             "format": "vanta-sentinel-runtime-evidence-v2",
             "started_unix_ns": 10,
@@ -244,7 +301,8 @@ mod tests {
     #[test]
     fn capture_is_bounded_and_reports_truncation() {
         let input = vec![b'x'; MAX_CAPTURE_STREAM_BYTES + 32];
-        let (captured, total, truncated) = read_capture(input.as_slice(), MAX_CAPTURE_STREAM_BYTES).unwrap();
+        let (captured, total, truncated) =
+            read_capture(input.as_slice(), MAX_CAPTURE_STREAM_BYTES).unwrap();
         assert_eq!(captured.len(), MAX_CAPTURE_STREAM_BYTES);
         assert_eq!(total, (MAX_CAPTURE_STREAM_BYTES + 32) as u64);
         assert!(truncated);
@@ -253,7 +311,8 @@ mod tests {
     #[test]
     fn records_child_output_into_verified_snapshot() {
         let executable = std::env::current_exe().unwrap();
-        let path = std::env::temp_dir().join(format!("sentinel-record-{}.vsnap", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("sentinel-record-{}.vsnap", std::process::id()));
         let command = vec![executable.to_string_lossy().into_owned(), "--list".into()];
         record_with_limit(&path, &command, 1024 * 1024).unwrap();
         let payload = sentinel_core::snapshot::read_payload(&path).unwrap();
@@ -283,12 +342,16 @@ mod tests {
     #[test]
     fn record_rejects_zero_snapshot_limit_before_spawning() {
         let result = record_with_limit(Path::new("unused.vsnap"), &["not-started".into()], 0);
-        assert!(result.unwrap_err().to_string().contains("greater than zero"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("greater than zero"));
     }
 
     #[test]
     fn capture_preserves_small_streams() {
-        let (captured, total, truncated) = read_capture(&b"sentinel"[..], MAX_CAPTURE_STREAM_BYTES).unwrap();
+        let (captured, total, truncated) =
+            read_capture(&b"sentinel"[..], MAX_CAPTURE_STREAM_BYTES).unwrap();
         assert_eq!(captured, "sentinel");
         assert_eq!(total, 8);
         assert!(!truncated);

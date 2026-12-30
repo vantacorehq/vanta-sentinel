@@ -1,11 +1,18 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
 use sentinel_core::policy::Policy;
+use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
-#[command(name = "vanta-sentinel", version, about = "Source-to-runtime security and forensic evidence engine")]
-struct Cli { #[command(subcommand)] command: Command }
+#[command(
+    name = "vanta-sentinel",
+    version,
+    about = "Source-to-runtime security and forensic evidence engine"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
 
 #[derive(Debug, Subcommand)]
 enum Command {
@@ -20,8 +27,12 @@ enum Command {
         #[arg(long)]
         policy: Option<PathBuf>,
     },
-    Inspect { snapshot: PathBuf },
-    Verify { snapshot: PathBuf },
+    Inspect {
+        snapshot: PathBuf,
+    },
+    Verify {
+        snapshot: PathBuf,
+    },
     Record {
         #[arg(long)]
         output: PathBuf,
@@ -31,7 +42,9 @@ enum Command {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
-    Replay { snapshot: PathBuf },
+    Replay {
+        snapshot: PathBuf,
+    },
     Watch {
         #[arg(long)]
         kill_on_leak: bool,
@@ -51,36 +64,81 @@ enum Command {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Scan { path, fail_above, json, policy } => {
+        Command::Scan {
+            path,
+            fail_above,
+            json,
+            policy,
+        } => {
             let policy = policy.as_deref().map(Policy::load).transpose()?;
-            let excludes = policy.as_ref().map(|value| value.scan.exclude.as_slice()).unwrap_or(&[]);
+            let excludes = policy
+                .as_ref()
+                .map(|value| value.scan.exclude.as_slice())
+                .unwrap_or(&[]);
             let report = sentinel_scan::scan_path_with_excludes(&path, excludes)?;
-            let threshold = fail_above.or_else(|| policy.as_ref().and_then(|value| value.scan.fail_above));
-            if json { println!("{}", serde_json::to_string_pretty(&report)?); }
-            else {
+            let threshold =
+                fail_above.or_else(|| policy.as_ref().and_then(|value| value.scan.fail_above));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
                 println!("Slop Score: {:.2}%", report.score);
-                println!("Files: {}  LOC: {}  Bytes: {}  Findings: {}", report.files_scanned, report.lines_scanned, report.bytes_scanned, report.findings.len());
-                for f in &report.findings { println!("{}:{} [{}] {}", f.path, f.line, f.detector, f.message); }
+                println!(
+                    "Files: {}  LOC: {}  Bytes: {}  Findings: {}",
+                    report.files_scanned,
+                    report.lines_scanned,
+                    report.bytes_scanned,
+                    report.findings.len()
+                );
+                for f in &report.findings {
+                    println!("{}:{} [{}] {}", f.path, f.line, f.detector, f.message);
+                }
             }
-            if threshold.is_some_and(|limit| report.score > f64::from(limit)) { std::process::exit(2); }
+            if threshold.is_some_and(|limit| report.score > f64::from(limit)) {
+                std::process::exit(2);
+            }
         }
-        Command::Inspect { snapshot } => println!("{:#?}", sentinel_core::snapshot::inspect(&snapshot)?),
-        Command::Verify { snapshot } => { sentinel_core::snapshot::verify(&snapshot)?; println!("snapshot integrity: valid"); }
-        Command::Record { output, policy, command } => {
+        Command::Inspect { snapshot } => {
+            println!("{:#?}", sentinel_core::snapshot::inspect(&snapshot)?)
+        }
+        Command::Verify { snapshot } => {
+            sentinel_core::snapshot::verify(&snapshot)?;
+            println!("snapshot integrity: valid");
+        }
+        Command::Record {
+            output,
+            policy,
+            command,
+        } => {
             let policy = policy.as_deref().map(Policy::load).transpose()?;
-            let limit = policy.as_ref()
+            let limit = policy
+                .as_ref()
                 .and_then(|value| value.capture.max_snapshot_bytes)
                 .unwrap_or(64 * 1024 * 1024);
-            let redact_environment = policy.as_ref()
+            let redact_environment = policy
+                .as_ref()
                 .map(|value| value.capture.redact_environment)
                 .unwrap_or(true);
             sentinel_replay::record_with_policy(&output, &command, limit, redact_environment)?;
         }
         Command::Replay { snapshot } => sentinel_replay::replay(&snapshot)?,
-        Command::Watch { kill_on_leak, events_output, timeout_ms, policy, command } => {
+        Command::Watch {
+            kill_on_leak,
+            events_output,
+            timeout_ms,
+            policy,
+            command,
+        } => {
             let policy = policy.as_deref().map(Policy::load).transpose()?;
-            let sensitive_paths: Vec<PathBuf> = policy.as_ref()
-                .map(|value| value.watch.sensitive_paths.iter().map(PathBuf::from).collect())
+            let sensitive_paths: Vec<PathBuf> = policy
+                .as_ref()
+                .map(|value| {
+                    value
+                        .watch
+                        .sensitive_paths
+                        .iter()
+                        .map(PathBuf::from)
+                        .collect()
+                })
                 .unwrap_or_default();
             sentinel_watch::watch(
                 &command,

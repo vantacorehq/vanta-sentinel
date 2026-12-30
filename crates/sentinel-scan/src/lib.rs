@@ -28,14 +28,11 @@ pub struct ScanReport {
 }
 
 const EXTENSIONS: &[&str] = &[
-    "rs", "py", "c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx",
-    "zig", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs",
-    "go", "hs", "lhs", "java", "kt", "kts", "swift", "cs", "rb",
-    "php", "sh", "bash", "lua", "scala", "asm", "s", "S", "cu", "cuh",
+    "rs", "py", "c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx", "zig", "ts", "tsx", "mts", "cts",
+    "js", "jsx", "mjs", "cjs", "go", "hs", "lhs", "java", "kt", "kts", "swift", "cs", "rb", "php",
+    "sh", "bash", "lua", "scala", "asm", "s", "S", "cu", "cuh",
 ];
-const EXCLUDED_DIRS: &[&str] = &[
-    ".git", "target", "node_modules", "vendor", "build", "dist",
-];
+const EXCLUDED_DIRS: &[&str] = &[".git", "target", "node_modules", "vendor", "build", "dist"];
 const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 
 fn should_descend(entry: &DirEntry, configured_excludes: &[String]) -> bool {
@@ -54,23 +51,37 @@ pub fn scan_path(root: &Path) -> Result<ScanReport> {
 
 pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> Result<ScanReport> {
     let mut paths = Vec::<PathBuf>::new();
-    for entry in WalkDir::new(root).follow_links(false).into_iter()
-        .filter_entry(|entry| should_descend(entry, configured_excludes)) {
+    for entry in WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| should_descend(entry, configured_excludes))
+    {
         let entry = entry.with_context(|| format!("walking source tree {}", root.display()))?;
         if !entry.file_type().is_file() {
             continue;
         }
-        if entry.file_name().to_str()
+        if entry
+            .file_name()
+            .to_str()
             .is_some_and(|name| configured_excludes.iter().any(|excluded| excluded == name))
         {
             continue;
         }
-        if entry.path().extension().and_then(|value| value.to_str())
+        if entry
+            .path()
+            .extension()
+            .and_then(|value| value.to_str())
             .is_some_and(|extension| EXTENSIONS.contains(&extension))
         {
-            let metadata = entry.metadata().with_context(|| format!("stat {}", entry.path().display()))?;
+            let metadata = entry
+                .metadata()
+                .with_context(|| format!("stat {}", entry.path().display()))?;
             if metadata.len() > MAX_SOURCE_BYTES {
-                bail!("source file {} exceeds {} byte scan limit", entry.path().display(), MAX_SOURCE_BYTES);
+                bail!(
+                    "source file {} exceeds {} byte scan limit",
+                    entry.path().display(),
+                    MAX_SOURCE_BYTES
+                );
             }
             paths.push(entry.into_path());
         }
@@ -87,7 +98,11 @@ pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> R
                 .read_to_string(&mut source)
                 .with_context(|| format!("reading source file {}", path.display()))?;
             if source.len() as u64 > MAX_SOURCE_BYTES {
-                bail!("source file {} exceeds {} byte scan limit", path.display(), MAX_SOURCE_BYTES);
+                bail!(
+                    "source file {} exceeds {} byte scan limit",
+                    path.display(),
+                    MAX_SOURCE_BYTES
+                );
             }
             let bytes = source.len() as u64;
             Ok((source.lines().count(), bytes, scan_source(path, &source)))
@@ -102,9 +117,12 @@ pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> R
         .into_iter()
         .flat_map(|(_, _, file_findings)| file_findings)
         .collect();
-    findings.sort_by(|left, right| left.path.cmp(&right.path)
-        .then(left.line.cmp(&right.line))
-        .then(left.detector.cmp(right.detector)));
+    findings.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then(left.line.cmp(&right.line))
+            .then(left.detector.cmp(right.detector))
+    });
 
     let weighted: f64 = findings.iter().map(|finding| finding.weight).sum();
     let denominator = (total_lines.max(1) as f64 / 100.0).max(1.0);
@@ -113,7 +131,13 @@ pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> R
     } else {
         (weighted / denominator).clamp(0.0, 100.0)
     };
-    Ok(ScanReport { files_scanned, lines_scanned: total_lines, bytes_scanned, findings, score })
+    Ok(ScanReport {
+        files_scanned,
+        lines_scanned: total_lines,
+        bytes_scanned,
+        findings,
+        score,
+    })
 }
 
 fn code_only(source: &str, extension: &str) -> String {
@@ -124,7 +148,10 @@ fn code_only(source: &str, extension: &str) -> String {
     let mut triple = false;
     let mut raw_hashes: Option<usize> = None;
     let mut block_comment = false;
-    let hash_comments = matches!(extension, "py" | "rb" | "sh" | "bash" | "yaml" | "yml" | "asm" | "s" | "S");
+    let hash_comments = matches!(
+        extension,
+        "py" | "rb" | "sh" | "bash" | "yaml" | "yml" | "asm" | "s" | "S"
+    );
     let haskell_comments = matches!(extension, "hs" | "lhs");
     while index < chars.len() {
         let current = chars[index];
@@ -133,7 +160,9 @@ fn code_only(source: &str, extension: &str) -> String {
             let closes = current == '"'
                 && (0..hashes).all(|offset| chars.get(index + 1 + offset) == Some(&'#'));
             if closes {
-                for _ in 0..=hashes { output.push(' '); }
+                for _ in 0..=hashes {
+                    output.push(' ');
+                }
                 index += hashes + 1;
                 raw_hashes = None;
             } else {
@@ -155,7 +184,8 @@ fn code_only(source: &str, extension: &str) -> String {
             continue;
         }
         if let Some(delimiter) = quote {
-            if triple && current == delimiter
+            if triple
+                && current == delimiter
                 && chars.get(index + 1) == Some(&delimiter)
                 && chars.get(index + 2) == Some(&delimiter)
             {
@@ -197,9 +227,13 @@ fn code_only(source: &str, extension: &str) -> String {
         }
         if extension == "rs" && current == 'r' {
             let mut cursor = index + 1;
-            while chars.get(cursor) == Some(&'#') { cursor += 1; }
+            while chars.get(cursor) == Some(&'#') {
+                cursor += 1;
+            }
             if chars.get(cursor) == Some(&'"') {
-                for _ in index..=cursor { output.push(' '); }
+                for _ in index..=cursor {
+                    output.push(' ');
+                }
                 raw_hashes = Some(cursor - index - 1);
                 index = cursor + 1;
                 continue;
@@ -207,10 +241,14 @@ fn code_only(source: &str, extension: &str) -> String {
         }
         if extension == "rs" && current == '\'' {
             let has_char_closer = if next == Some('\\') {
-                let search_end = chars[index + 2..].iter().position(|character| *character == '\n')
+                let search_end = chars[index + 2..]
+                    .iter()
+                    .position(|character| *character == '\n')
                     .map(|offset| index + 2 + offset)
                     .unwrap_or(chars.len());
-                chars[index + 2..search_end].iter().any(|character| *character == '\'')
+                chars[index + 2..search_end]
+                    .iter()
+                    .any(|character| *character == '\'')
             } else {
                 chars.get(index + 2) == Some(&'\'')
             };
@@ -247,41 +285,73 @@ fn python_pass_is_stub(code_lines: &[&str], index: usize) -> bool {
     for previous in (0..index).rev() {
         let line = code_lines[previous];
         let trimmed = line.trim();
-        if trimmed.is_empty() { continue; }
+        if trimmed.is_empty() {
+            continue;
+        }
         let indent = line.len() - line.trim_start().len();
-        if indent >= current_indent { continue; }
-        return trimmed.starts_with("def ")
-            || trimmed.starts_with("async def ");
+        if indent >= current_indent {
+            continue;
+        }
+        return trimmed.starts_with("def ") || trimmed.starts_with("async def ");
     }
     false
 }
 
-
 fn call_is_parameter_passthrough(signature: &str, body: &str) -> bool {
-    let Some(open) = signature.find('(') else { return false; };
-    let Some(close) = signature[open + 1..].find(')') else { return false; };
+    let Some(open) = signature.find('(') else {
+        return false;
+    };
+    let Some(close) = signature[open + 1..].find(')') else {
+        return false;
+    };
     let params = signature[open + 1..open + 1 + close]
         .split(',')
         .filter_map(|parameter| {
-            let name = parameter.split(':').next()?.trim()
-                .trim_start_matches('&').trim_start_matches("mut ").trim();
+            let name = parameter
+                .split(':')
+                .next()?
+                .trim()
+                .trim_start_matches('&')
+                .trim_start_matches("mut ")
+                .trim();
             (!name.is_empty() && name != "self").then_some(name.to_string())
         })
         .collect::<Vec<_>>();
     let expression = body.trim().trim_end_matches(';').trim();
-    let expression = expression.strip_prefix("return ").unwrap_or(expression).trim();
-    let Some(open_call) = expression.find('(') else { return false; };
-    let Some(close_call) = expression.rfind(')') else { return false; };
-    if close_call < open_call || !expression[close_call + 1..].trim().is_empty() { return false; }
+    let expression = expression
+        .strip_prefix("return ")
+        .unwrap_or(expression)
+        .trim();
+    let Some(open_call) = expression.find('(') else {
+        return false;
+    };
+    let Some(close_call) = expression.rfind(')') else {
+        return false;
+    };
+    if close_call < open_call || !expression[close_call + 1..].trim().is_empty() {
+        return false;
+    }
     let callee = expression[..open_call].trim();
-    if callee.is_empty() || callee.chars().any(char::is_whitespace) { return false; }
-    let args = expression[open_call + 1..close_call].split(',')
-        .map(str::trim).filter(|argument| !argument.is_empty())
-        .map(|argument| argument.trim_start_matches('&').trim_start_matches("mut ").trim())
+    if callee.is_empty() || callee.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let args = expression[open_call + 1..close_call]
+        .split(',')
+        .map(str::trim)
+        .filter(|argument| !argument.is_empty())
+        .map(|argument| {
+            argument
+                .trim_start_matches('&')
+                .trim_start_matches("mut ")
+                .trim()
+        })
         .collect::<Vec<_>>();
-    !params.is_empty() && args.len() == params.len()
+    !params.is_empty()
+        && args.len() == params.len()
         && args.iter().all(|argument| {
-            argument.chars().all(|character| character.is_ascii_alphanumeric() || character == '_')
+            argument
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_')
                 && params.iter().any(|parameter| parameter == argument)
         })
 }
@@ -290,11 +360,20 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
     let mut findings = Vec::new();
     for (index, line) in code_lines.iter().enumerate() {
         let trimmed = line.trim();
-        if !(trimmed.starts_with("fn ") || trimmed.starts_with("pub fn ")
-            || trimmed.starts_with("pub(crate) fn ") || trimmed.starts_with("async fn ")
-            || trimmed.starts_with("func ")) { continue; }
-        let Some(open) = trimmed.find('{') else { continue; };
-        let Some(close) = trimmed[open + 1..].find('}') else { continue; };
+        if !(trimmed.starts_with("fn ")
+            || trimmed.starts_with("pub fn ")
+            || trimmed.starts_with("pub(crate) fn ")
+            || trimmed.starts_with("async fn ")
+            || trimmed.starts_with("func "))
+        {
+            continue;
+        }
+        let Some(open) = trimmed.find('{') else {
+            continue;
+        };
+        let Some(close) = trimmed[open + 1..].find('}') else {
+            continue;
+        };
         let body = &trimmed[open + 1..open + 1 + close];
         if call_is_parameter_passthrough(&trimmed[..open], body) {
             findings.push(Finding {
@@ -311,7 +390,25 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
 
 fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let assertions = ["assert!", "assert_eq!", "assert_ne!", "assert_matches!", "assert_ok!", "assert_err!", "debug_assert!", "prop_assert!", "prop_assert_eq!", "kani::assert", "expect(", "unwrap()", ".success()", ".failure()", ".stdout(", ".stderr(", "assert."];
+    let assertions = [
+        "assert!",
+        "assert_eq!",
+        "assert_ne!",
+        "assert_matches!",
+        "assert_ok!",
+        "assert_err!",
+        "debug_assert!",
+        "prop_assert!",
+        "prop_assert_eq!",
+        "kani::assert",
+        "expect(",
+        "unwrap()",
+        ".success()",
+        ".failure()",
+        ".stdout(",
+        ".stderr(",
+        "assert.",
+    ];
     let mut index = 0;
     while index < code_lines.len() {
         if code_lines[index].trim() == "#[test]" {
@@ -319,13 +416,19 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
             let mut ignored = false;
             while function_index < code_lines.len() {
                 let attribute = code_lines[function_index].trim();
-                if attribute == "#[ignore]" || attribute.starts_with("#[ignore =")
-                    || attribute == "#[should_panic]" || attribute.starts_with("#[should_panic(")
+                if attribute == "#[ignore]"
+                    || attribute.starts_with("#[ignore =")
+                    || attribute == "#[should_panic]"
+                    || attribute.starts_with("#[should_panic(")
                 {
                     ignored = true;
                 }
-                if attribute.starts_with("fn ") || attribute.starts_with("pub fn ") { break; }
-                if !attribute.starts_with("#[") && !attribute.is_empty() { break; }
+                if attribute.starts_with("fn ") || attribute.starts_with("pub fn ") {
+                    break;
+                }
+                if !attribute.starts_with("#[") && !attribute.is_empty() {
+                    break;
+                }
                 function_index += 1;
             }
             if function_index < code_lines.len() && !ignored {
@@ -362,10 +465,19 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
             && path.extension().and_then(|value| value.to_str()) == Some("py")
         {
             let indent = code_lines[index].len() - code_lines[index].trim_start().len();
-            let body = code_lines.iter().skip(index + 1).take_while(|line| {
-                line.trim().is_empty() || line.len() - line.trim_start().len() > indent
-            }).copied().collect::<Vec<_>>().join(" ");
-            if !body.contains("assert ") && !body.contains("pytest.raises") && !body.contains(".assert") {
+            let body = code_lines
+                .iter()
+                .skip(index + 1)
+                .take_while(|line| {
+                    line.trim().is_empty() || line.len() - line.trim_start().len() > indent
+                })
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !body.contains("assert ")
+                && !body.contains("pytest.raises")
+                && !body.contains(".assert")
+            {
                 findings.push(Finding {
                     path: path.display().to_string(),
                     line: index + 1,
@@ -381,8 +493,14 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
 }
 
 fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
-    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
-    let hash_comments = matches!(extension, "py" | "rb" | "sh" | "bash" | "yaml" | "yml" | "toml" | "ini");
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    let hash_comments = matches!(
+        extension,
+        "py" | "rb" | "sh" | "bash" | "yaml" | "yml" | "toml" | "ini"
+    );
     let mut seen = HashMap::<String, usize>::new();
     let mut findings = Vec::new();
     for (index, line) in source.lines().enumerate() {
@@ -396,10 +514,12 @@ fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
             value.trim().trim_end_matches("*/").trim()
         } else if hash_comments {
             trimmed.strip_prefix('#').unwrap_or("").trim()
-        } else { "" };
-        if comment.len() < 20 || comment.is_empty()
-            || !comment.chars().any(char::is_alphanumeric)
-        { continue; }
+        } else {
+            ""
+        };
+        if comment.len() < 20 || comment.is_empty() || !comment.chars().any(char::is_alphanumeric) {
+            continue;
+        }
         let count = seen.entry(comment.to_ascii_lowercase()).or_default();
         *count += 1;
         if *count == 3 {
@@ -416,7 +536,10 @@ fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
 }
 
 fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
-    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
     let mut findings = Vec::new();
     let code = code_only(source, extension);
     let code_lines: Vec<&str> = code.lines().collect();
@@ -438,50 +561,99 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
 
         let is_stub = match extension {
             "rs" => ["todo!()", "todo!(", "unimplemented!("]
-                .iter().any(|needle| code_trimmed.contains(needle)),
-            "py" => (code_trimmed == "pass" && python_pass_is_stub(&code_lines, index))
-                || code_trimmed.starts_with("raise NotImplementedError"),
-            "hs" | "lhs" => code_trimmed.split('=').any(|part| part.trim() == "undefined")
-                || (code_trimmed.contains("error") && lower.contains("\"not implemented\"")),
+                .iter()
+                .any(|needle| code_trimmed.contains(needle)),
+            "py" => {
+                (code_trimmed == "pass" && python_pass_is_stub(&code_lines, index))
+                    || code_trimmed.starts_with("raise NotImplementedError")
+            }
+            "hs" | "lhs" => {
+                code_trimmed
+                    .split('=')
+                    .any(|part| part.trim() == "undefined")
+                    || (code_trimmed.contains("error") && lower.contains("\"not implemented\""))
+            }
             "go" => code_trimmed.contains("panic(") && lower.contains("\"not implemented\""),
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => {
                 code_trimmed.contains("throw new Error(") && lower.contains("\"not implemented\"")
-            },
-            _ => code_trimmed.contains("TODO_IMPLEMENT_ME") || code_trimmed.contains("NOT_IMPLEMENTED"),
+            }
+            _ => {
+                code_trimmed.contains("TODO_IMPLEMENT_ME")
+                    || code_trimmed.contains("NOT_IMPLEMENTED")
+            }
         };
         if is_stub {
             push("stub", "Potential unfinished implementation marker", 3.0);
         }
 
         // These are deliberately narrow source-pattern checks, not proof of exploitability.
-        let compact = lower_code.chars().filter(|character| !character.is_whitespace()).collect::<String>();
+        let compact = lower_code
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>();
         if compact.contains("danger_accept_invalid_certs(true)")
             || compact.contains("verify=false")
             || compact.contains("cert_none")
         {
-            push("tls-verification-disabled", "TLS certificate verification appears disabled", 8.0);
+            push(
+                "tls-verification-disabled",
+                "TLS certificate verification appears disabled",
+                8.0,
+            );
         }
 
-        if (lower_code.contains("command::new") || lower_code.contains("popen(") || lower_code.contains("os.system("))
-            && (lower_code.contains("format!(") || lower_code.contains("format(") || lower_code.contains("+ user"))
+        if (lower_code.contains("command::new")
+            || lower_code.contains("popen(")
+            || lower_code.contains("os.system("))
+            && (lower_code.contains("format!(")
+                || lower_code.contains("format(")
+                || lower_code.contains("+ user"))
         {
-            push("shell-command-construction", "Shell/process command may be built from dynamic input", 6.0);
+            push(
+                "shell-command-construction",
+                "Shell/process command may be built from dynamic input",
+                6.0,
+            );
         }
 
         let assignment = lower.split_once('=').map(|(_, value)| value.trim());
-        let sensitive_name = ["password", "passwd", "secret", "api_key", "apikey", "access_token"]
-            .iter().any(|name| lower_code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .any(|part| part == *name));
+        let sensitive_name = [
+            "password",
+            "passwd",
+            "secret",
+            "api_key",
+            "apikey",
+            "access_token",
+        ]
+        .iter()
+        .any(|name| {
+            lower_code
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|part| part == *name)
+        });
         if sensitive_name {
             if let Some(value) = assignment {
                 let quoted = (value.starts_with('"') && value[1..].contains('"'))
                     || (value.starts_with('\'') && value[1..].contains('\''));
                 let placeholder = ["changeme", "your_", "example", "placeholder", "xxx"]
-                    .iter().any(|marker| value.to_ascii_lowercase().contains(marker));
-                let nonempty_literal = (value.starts_with('"') && value.get(1..).and_then(|tail| tail.find('"')).is_some_and(|end| end > 0))
-                    || (value.starts_with('\'') && value.get(1..).and_then(|tail| tail.find('\'')).is_some_and(|end| end > 0));
+                    .iter()
+                    .any(|marker| value.to_ascii_lowercase().contains(marker));
+                let nonempty_literal = (value.starts_with('"')
+                    && value
+                        .get(1..)
+                        .and_then(|tail| tail.find('"'))
+                        .is_some_and(|end| end > 0))
+                    || (value.starts_with('\'')
+                        && value
+                            .get(1..)
+                            .and_then(|tail| tail.find('\''))
+                            .is_some_and(|end| end > 0));
                 if quoted && nonempty_literal && !placeholder {
-                    push("possible-hardcoded-secret", "Sensitive variable appears assigned a string literal", 9.0);
+                    push(
+                        "possible-hardcoded-secret",
+                        "Sensitive variable appears assigned a string literal",
+                        9.0,
+                    );
                 }
             }
         }
@@ -499,7 +671,8 @@ mod tests {
 
     #[test]
     fn python_pass_in_exception_handlers_is_not_a_function_stub() {
-        let source = "def parse():\n    try:\n        parse_value()\n    except ValueError:\n        pass\n";
+        let source =
+            "def parse():\n    try:\n        parse_value()\n    except ValueError:\n        pass\n";
         assert!(scan_source(Path::new("sample.py"), source).is_empty());
     }
 
@@ -554,7 +727,10 @@ mod tests {
 
     #[test]
     fn scans_go_and_haskell_sources() {
-        let go = scan_source(Path::new("sample.go"), "func unfinished() { panic(\"not implemented\") }");
+        let go = scan_source(
+            Path::new("sample.go"),
+            "func unfinished() { panic(\"not implemented\") }",
+        );
         let haskell = scan_source(Path::new("sample.hs"), "unfinished = undefined");
         assert_eq!(go.len(), 1);
         assert_eq!(haskell.len(), 1);
@@ -563,14 +739,24 @@ mod tests {
     #[test]
     #[test]
     fn detects_rust_pass_through_wrapper() {
-        let findings = scan_source(Path::new("wrapper.rs"), "fn forward(value: i32) -> i32 { inner(value) }");
-        assert!(findings.iter().any(|finding| finding.detector == "pass-through-wrapper"));
+        let findings = scan_source(
+            Path::new("wrapper.rs"),
+            "fn forward(value: i32) -> i32 { inner(value) }",
+        );
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "pass-through-wrapper"));
     }
 
     #[test]
     fn does_not_flag_wrapper_that_transforms_input() {
-        let findings = scan_source(Path::new("wrapper.rs"), "fn convert(value: i32) -> i32 { inner(value + 1) }");
-        assert!(!findings.iter().any(|finding| finding.detector == "pass-through-wrapper"));
+        let findings = scan_source(
+            Path::new("wrapper.rs"),
+            "fn convert(value: i32) -> i32 { inner(value + 1) }",
+        );
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.detector == "pass-through-wrapper"));
     }
 
     #[test]
@@ -578,20 +764,26 @@ mod tests {
     fn assertion_detector_tracks_nested_blocks_until_function_end() {
         let source = "#[test]\nfn nested() {\n    if true {\n        let value = 1;\n    }\n    assert_eq!(value, 1);\n}";
         let findings = scan_source(Path::new("nested.rs"), source);
-        assert!(!findings.iter().any(|finding| finding.detector == "assertion-free-test"));
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.detector == "assertion-free-test"));
     }
 
     fn detects_rust_test_without_assertions() {
         let source = "#[test]\nfn test_placeholder() { let _value = compute(); }";
         let findings = scan_source(Path::new("tests.rs"), source);
-        assert!(findings.iter().any(|finding| finding.detector == "assertion-free-test"));
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "assertion-free-test"));
     }
 
     #[test]
     fn detects_repeated_template_comments() {
         let source = "// This function handles the operation\n// This function handles the operation\n// This function handles the operation\n";
         let findings = scan_source(Path::new("comments.rs"), source);
-        assert!(findings.iter().any(|finding| finding.detector == "repeated-template-comment"));
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "repeated-template-comment"));
     }
 
     #[test]
@@ -617,7 +809,10 @@ mod tests {
 
     #[test]
     fn clean_source_has_no_stub_findings() {
-        let findings = scan_source(Path::new("sample.rs"), "fn add(a: i32, b: i32) -> i32 { a + b }");
+        let findings = scan_source(
+            Path::new("sample.rs"),
+            "fn add(a: i32, b: i32) -> i32 { a + b }",
+        );
         assert!(findings.is_empty());
     }
     #[test]
@@ -652,7 +847,10 @@ mod tests {
 
     #[test]
     fn detects_dynamic_process_command_construction() {
-        let findings = scan_source(Path::new("runner.rs"), "let child = Command::new(format!(\"{}\", input));");
+        let findings = scan_source(
+            Path::new("runner.rs"),
+            "let child = Command::new(format!(\"{}\", input));",
+        );
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].detector, "shell-command-construction");
     }
