@@ -2,6 +2,7 @@ use anyhow::{bail, Context, Result};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -254,6 +255,141 @@ fn python_pass_is_stub(code_lines: &[&str], index: usize) -> bool {
     false
 }
 
+
+fn call_is_parameter_passthrough(signature: &str, body: &str) -> bool {
+    let Some(open) = signature.find('(') else { return false; };
+    let Some(close) = signature[open + 1..].find(')') else { return false; };
+    let params = signature[open + 1..open + 1 + close]
+        .split(',')
+        .filter_map(|parameter| {
+            let name = parameter.split(':').next()?.trim()
+                .trim_start_matches('&').trim_start_matches("mut ").trim();
+            (!name.is_empty() && name != "self").then_some(name.to_string())
+        })
+        .collect::<Vec<_>>();
+    let expression = body.trim().trim_end_matches(';').trim();
+    let expression = expression.strip_prefix("return ").unwrap_or(expression).trim();
+    let Some(open_call) = expression.find('(') else { return false; };
+    let Some(close_call) = expression.rfind(')') else { return false; };
+    if close_call < open_call || !expression[close_call + 1..].trim().is_empty() { return false; }
+    let callee = expression[..open_call].trim();
+    if callee.is_empty() || callee.chars().any(char::is_whitespace) { return false; }
+    let args = expression[open_call + 1..close_call].split(',')
+        .map(str::trim).filter(|argument| !argument.is_empty())
+        .map(|argument| argument.trim_start_matches('&').trim_start_matches("mut ").trim())
+        .collect::<Vec<_>>();
+    !params.is_empty() && args.len() == params.len()
+        && args.iter().all(|argument| {
+            argument.chars().all(|character| character.is_ascii_alphanumeric() || character == '_')
+                && params.iter().any(|parameter| parameter == argument)
+        })
+}
+
+fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (index, line) in code_lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if !(trimmed.starts_with("fn ") || trimmed.starts_with("pub fn ")
+            || trimmed.starts_with("pub(crate) fn ") || trimmed.starts_with("async fn ")
+            || trimmed.starts_with("func ")) { continue; }
+        let Some(open) = trimmed.find('{') else { continue; };
+        let Some(close) = trimmed[open + 1..].find('}') else { continue; };
+        let body = &trimmed[open + 1..open + 1 + close];
+        if call_is_parameter_passthrough(&trimmed[..open], body) {
+            findings.push(Finding {
+                path: path.display().to_string(),
+                line: index + 1,
+                detector: "pass-through-wrapper",
+                message: "Function body only forwards its parameters to another call".into(),
+                weight: 1.0,
+            });
+        }
+    }
+    findings
+}
+
+fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let assertions = ["assert!", "assert_eq!", "assert_ne!", "debug_assert!", "prop_assert!", "kani::assert", "expect(", "assert."];
+    let mut index = 0;
+    while index < code_lines.len() {
+        if code_lines[index].trim() == "#[test]" {
+            let mut function_index = index + 1;
+            let mut ignored = false;
+            while function_index < code_lines.len() {
+                let attribute = code_lines[function_index].trim();
+                if attribute == "#[ignore]" || attribute.starts_with("#[ignore =") { ignored = true; }
+                if attribute.starts_with("fn ") || attribute.starts_with("pub fn ") { break; }
+                if !attribute.starts_with("#[") && !attribute.is_empty() { break; }
+                function_index += 1;
+            }
+            if function_index < code_lines.len() && !ignored {
+                let body = code_lines[function_index..].iter().take_while(|line| {
+                    !line.contains("}") || line.contains("{") && line.find('{') < line.find('}')
+                }).copied().collect::<Vec<_>>().join(" ");
+                if !assertions.iter().any(|needle| body.contains(needle)) {
+                    findings.push(Finding {
+                        path: path.display().to_string(),
+                        line: function_index + 1,
+                        detector: "assertion-free-test",
+                        message: "Test body contains no recognized assertion or expectation".into(),
+                        weight: 4.0,
+                    });
+                }
+            }
+        } else if (code_lines[index].trim().starts_with("def test_")
+            || code_lines[index].trim().starts_with("async def test_"))
+            && path.extension().and_then(|value| value.to_str()) == Some("py")
+        {
+            let indent = code_lines[index].len() - code_lines[index].trim_start().len();
+            let body = code_lines.iter().skip(index + 1).take_while(|line| {
+                line.trim().is_empty() || line.len() - line.trim_start().len() > indent
+            }).copied().collect::<Vec<_>>().join(" ");
+            if !body.contains("assert ") && !body.contains("pytest.raises") && !body.contains(".assert") {
+                findings.push(Finding {
+                    path: path.display().to_string(),
+                    line: index + 1,
+                    detector: "assertion-free-test",
+                    message: "Python test body contains no recognized assertion".into(),
+                    weight: 4.0,
+                });
+            }
+        }
+        index += 1;
+    }
+    findings
+}
+
+fn detect_repeated_comments(path: &Path, source: &str) -> Vec<Finding> {
+    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
+    let hash_comments = matches!(extension, "py" | "rb" | "sh" | "bash" | "yaml" | "yml" | "toml" | "ini");
+    let mut seen = HashMap::<String, usize>::new();
+    let mut findings = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        let trimmed = line.trim();
+        let comment = if let Some(value) = trimmed.strip_prefix("//") {
+            value.trim()
+        } else if let Some(value) = trimmed.strip_prefix("/*") {
+            value.trim().trim_end_matches("*/").trim()
+        } else if hash_comments {
+            trimmed.strip_prefix('#').unwrap_or("").trim()
+        } else { "" };
+        if comment.len() < 20 || comment.is_empty() { continue; }
+        let count = seen.entry(comment.to_ascii_lowercase()).or_default();
+        *count += 1;
+        if *count == 3 {
+            findings.push(Finding {
+                path: path.display().to_string(),
+                line: index + 1,
+                detector: "repeated-template-comment",
+                message: "Identical non-trivial comment is repeated at least three times".into(),
+                weight: 1.0,
+            });
+        }
+    }
+    findings
+}
+
 fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
     let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
     let mut findings = Vec::new();
@@ -280,7 +416,7 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
                 .iter().any(|needle| code_trimmed.contains(needle)),
             "py" => (code_trimmed == "pass" && python_pass_is_stub(&code_lines, index))
                 || code_trimmed.starts_with("raise NotImplementedError"),
-            "hs" | "lhs" => code_trimmed == "undefined"
+            "hs" | "lhs" => code_trimmed.split('=').any(|part| part.trim() == "undefined")
                 || (code_trimmed.contains("error") && lower.contains("\"not implemented\"")),
             "go" => code_trimmed.contains("panic(") && lower.contains("\"not implemented\""),
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => {
@@ -326,6 +462,9 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
         }
     }
 
+    findings.extend(detect_pass_through_wrappers(path, &code_lines));
+    findings.extend(detect_assertion_free_tests(path, &code_lines));
+    findings.extend(detect_repeated_comments(path, source));
     findings
 }
 
@@ -397,6 +536,32 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn detects_rust_pass_through_wrapper() {
+        let findings = scan_source(Path::new("wrapper.rs"), "fn forward(value: i32) -> i32 { inner(value) }");
+        assert!(findings.iter().any(|finding| finding.detector == "pass-through-wrapper"));
+    }
+
+    #[test]
+    fn does_not_flag_wrapper_that_transforms_input() {
+        let findings = scan_source(Path::new("wrapper.rs"), "fn convert(value: i32) -> i32 { inner(value + 1) }");
+        assert!(!findings.iter().any(|finding| finding.detector == "pass-through-wrapper"));
+    }
+
+    #[test]
+    fn detects_rust_test_without_assertions() {
+        let source = "#[test]\nfn test_placeholder() { let _value = compute(); }";
+        let findings = scan_source(Path::new("tests.rs"), source);
+        assert!(findings.iter().any(|finding| finding.detector == "assertion-free-test"));
+    }
+
+    #[test]
+    fn detects_repeated_template_comments() {
+        let source = "// This function handles the operation\n// This function handles the operation\n// This function handles the operation\n";
+        let findings = scan_source(Path::new("comments.rs"), source);
+        assert!(findings.iter().any(|finding| finding.detector == "repeated-template-comment"));
+    }
+
     fn detects_rust_todo_macro() {
         let findings = scan_source(Path::new("sample.rs"), "fn sample() { todo!() }");
         assert_eq!(findings.len(), 1);
