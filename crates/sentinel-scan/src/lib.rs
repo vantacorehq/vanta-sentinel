@@ -407,7 +407,7 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
         ".failure()",
         ".stdout(",
         ".stderr(",
-        "assert.",
+        "assert.", "check(",
     ];
     let mut index = 0;
     while index < code_lines.len() {
