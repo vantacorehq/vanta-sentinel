@@ -66,6 +66,7 @@ for name in repositories:
         print(f"  {finding.get('path')}:{finding.get('line')} [{finding.get('detector')}] {finding.get('message')}")
     if score != 0.0 or findings:
         failed = True
+print(f"TOTAL\\t-\\t{total_files}\\t{total_loc}\\t{total_bytes}\\t{total_findings}")
 sys.exit(1 if failed else 0)
 PY
 summary_status=$?
