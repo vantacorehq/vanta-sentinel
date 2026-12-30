@@ -17,27 +17,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - name: Apply rustfmt
-        run: cargo fmt --all
-      - name: Commit formatting changes
+      - name: Apply rustfmt and commit without racing source changes
         shell: bash
         run: |
-          if git diff --quiet; then
-            echo "Rust sources are already formatted."
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -u
-          git commit -m "chore: apply rustfmt formatting"
           for attempt in 1 2 3; do
             git fetch origin main
-            git rebase origin/main
+            git reset --hard origin/main
+            cargo fmt --all
+            if git diff --quiet; then
+              echo "Rust sources are already formatted."
+              exit 0
+            fi
+            git add -u
+            git commit -m "chore: apply rustfmt formatting"
             if git push origin HEAD:main; then
               exit 0
             fi
-            if [[ "$attempt" -eq 3 ]]; then
-              exit 1
-            fi
             sleep 2
           done
+          exit 1
