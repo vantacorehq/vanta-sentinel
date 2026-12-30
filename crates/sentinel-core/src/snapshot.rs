@@ -112,9 +112,8 @@ mod tests {
 
     fn temp_path(label: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
-            "sentinel-{label}-{}-{}.vsnap",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            "sentinel-{label}-{}.vsnap",
+            std::process::id()
         ))
     }
 
