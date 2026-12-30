@@ -246,9 +246,7 @@ fn code_only(source: &str, extension: &str) -> String {
                     .position(|character| *character == '\n')
                     .map(|offset| index + 2 + offset)
                     .unwrap_or(chars.len());
-                chars[index + 2..search_end]
-                    .iter()
-                    .any(|character| *character == '\'')
+                chars[index + 2..search_end].contains(&'\'')
             } else {
                 chars.get(index + 2) == Some(&'\'')
             };
