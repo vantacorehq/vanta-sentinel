@@ -21,6 +21,7 @@ pub struct Finding {
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanReport {
     pub files_scanned: usize,
+    pub lines_scanned: usize,
     pub bytes_scanned: u64,
     pub findings: Vec<Finding>,
     pub score: f64,
@@ -112,7 +113,7 @@ pub fn scan_path_with_excludes(root: &Path, configured_excludes: &[String]) -> R
     } else {
         (weighted / denominator).clamp(0.0, 100.0)
     };
-    Ok(ScanReport { files_scanned, bytes_scanned, findings, score })
+    Ok(ScanReport { files_scanned, lines_scanned: total_lines, bytes_scanned, findings, score })
 }
 
 fn code_only(source: &str, extension: &str) -> String {
@@ -560,6 +561,13 @@ mod tests {
         let source = "// This function handles the operation\n// This function handles the operation\n// This function handles the operation\n";
         let findings = scan_source(Path::new("comments.rs"), source);
         assert!(findings.iter().any(|finding| finding.detector == "repeated-template-comment"));
+    }
+
+    #[test]
+    fn detects_haskell_undefined_rhs() {
+        let findings = scan_source(Path::new("sample.hs"), "unfinished = undefined");
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].detector, "stub");
     }
 
     fn detects_rust_todo_macro() {
