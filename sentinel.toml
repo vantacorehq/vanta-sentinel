@@ -2,7 +2,7 @@
 fail_above = 5
 exclude = ["target", ".git"]
 [watch]
-sensitive_paths = [".env", ".ssh", "id_rsa", "id_ed25519"]
+sensitive_paths = [".env", ".ssh", "id_rsa", "id_ed25519", "~/.ssh", "~/.config/solana/id.json", "~/.ethereum/keystore"]
 [capture]
 redact_environment = true
 max_snapshot_bytes = 67108864
