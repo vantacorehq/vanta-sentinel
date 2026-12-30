@@ -13,7 +13,19 @@ Vanta Sentinel is a Rust workspace designed to connect source analysis, runtime 
 
 ## Scanner benchmark
 
-Run `cargo bench --bench scan` to measure scanner throughput and per-trial p50/p99 latency over a deterministic 512-file fixture. CI runs the benchmark on Linux and uploads the raw output; figures are machine-specific and are not presented as universal performance claims.
+Run `cargo bench --bench scan` to measure scanner throughput and per-trial p50/p99 latency over a deterministic 512-file fixture with 5 warmups and 101 measured scans. CI runs the benchmark on Linux and uploads the raw output; figures are machine-specific and are not presented as universal performance claims.
+
+## Scanner benchmark reference run
+
+A GitHub-hosted Ubuntu release run on 2026-12-30 used 5 warmups and 101 measured scans over 512 clean Rust source fixtures.
+
+| Metric | Result |
+|---|---:|
+| Throughput | 151,413 files/s |
+| p50 full-scan latency | 3.328 ms |
+| p99 full-scan latency | 4.069 ms |
+
+This is a single-run clean-fixture measurement, not an adversarial workload or a cross-runner performance guarantee. CI retains the raw benchmark artifact for 30 days.
 
 ## Build
 
