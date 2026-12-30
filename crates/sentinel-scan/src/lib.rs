@@ -364,6 +364,7 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
             || trimmed.starts_with("pub fn ")
             || trimmed.starts_with("pub(crate) fn ")
             || trimmed.starts_with("async fn ")
+            || trimmed.starts_with("pub async fn ")
             || trimmed.starts_with("func "))
         {
             continue;
@@ -371,11 +372,41 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
         let Some(open) = trimmed.find('{') else {
             continue;
         };
-        let Some(close) = trimmed[open + 1..].find('}') else {
-            continue;
-        };
-        let body = &trimmed[open + 1..open + 1 + close];
-        if call_is_parameter_passthrough(&trimmed[..open], body) {
+        let signature = &trimmed[..open];
+        let mut body = String::new();
+        let mut depth = 0isize;
+        let mut entered = false;
+        let mut closed = false;
+        for (offset, part) in code_lines[index..].iter().enumerate() {
+            let segment = if offset == 0 {
+                &part[part.find('{').unwrap_or(part.len()) + 1..]
+            } else {
+                *part
+            };
+            for character in segment.chars() {
+                if character == '{' {
+                    depth += 1;
+                    entered = true;
+                } else if character == '}' {
+                    depth -= 1;
+                    if entered && depth == 0 {
+                        closed = true;
+                        break;
+                    }
+                }
+            }
+            let end = if closed {
+                segment.rfind('}').unwrap_or(segment.len())
+            } else {
+                segment.len()
+            };
+            body.push_str(&segment[..end]);
+            body.push(' ');
+            if closed {
+                break;
+            }
+        }
+        if closed && call_is_parameter_passthrough(signature, &body) {
             findings.push(Finding {
                 path: path.display().to_string(),
                 line: index + 1,
@@ -748,6 +779,15 @@ mod tests {
             Path::new("wrapper.rs"),
             "fn forward(value: i32) -> i32 { inner(value) }",
         );
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "pass-through-wrapper"));
+    }
+
+    #[test]
+    fn detects_multiline_pass_through_wrapper() {
+        let source = "fn forward(\\n    value: i32,\\n) -> i32 {\\n    inner(\\n        value,\\n    )\\n}";
+        let findings = scan_source(Path::new("wrapper.rs"), source);
         assert!(findings
             .iter()
             .any(|finding| finding.detector == "pass-through-wrapper"));
