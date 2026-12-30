@@ -385,7 +385,7 @@ mod tests {
             false,
             Some(&evidence_path),
             Some(Duration::from_secs(5)),
-            &[root.clone()],
+            std::slice::from_ref(&root),
         )
         .unwrap();
         writer.join().unwrap();
@@ -509,7 +509,7 @@ mod tests {
             true,
             Some(&evidence_path),
             Some(Duration::from_secs(5)),
-            &[root.clone()],
+            std::slice::from_ref(&root),
         );
         writer.join().unwrap();
         assert!(result
