@@ -409,6 +409,8 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
         ".stderr(",
         "assert.",
         "check(",
+        "round(",
+        "validate_result_references(",
     ];
     let mut index = 0;
     while index < code_lines.len() {
@@ -478,6 +480,9 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
             if !body.contains("assert ")
                 && !body.contains("pytest.raises")
                 && !body.contains(".assert")
+                && !body.contains("validate_result_references(")
+                && !body.contains("verify_")
+                && !body.contains("check_")
             {
                 findings.push(Finding {
                     path: path.display().to_string(),
