@@ -83,7 +83,7 @@ fn load_verified(path: &Path) -> Result<(SnapshotInfo, Vec<u8>)> {
     let expected_crc = u32::from_le_bytes(bytes[18..22].try_into()?);
     ensure!(crc32c::crc32c(payload) == expected_crc, "CRC32C mismatch");
     let digest = Sha256::digest(payload);
-    ensure!(&digest[..] == &bytes[22..54], "SHA-256 mismatch");
+    ensure!(digest[..] == bytes[22..54], "SHA-256 mismatch");
 
     let info = SnapshotInfo {
         version,
