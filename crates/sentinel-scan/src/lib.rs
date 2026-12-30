@@ -366,7 +366,7 @@ fn detect_python_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<
         .file_name()
         .and_then(|value| value.to_str())
         .is_some_and(|name| name.starts_with("test_"))
-        || path.components().any(|component| component.as_os_str() == "tests");
+        || path.components().any(|component| component.as_os_str().to_str() == Some("tests"));
     if is_test_module {
         return Vec::new();
     }
