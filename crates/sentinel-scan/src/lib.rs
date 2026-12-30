@@ -380,13 +380,19 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
             signature.push_str(part);
             signature.push(' ');
         }
-        let Some((offset, start_column)) = body_start else { continue; };
+        let Some((offset, start_column)) = body_start else {
+            continue;
+        };
         let mut body = String::new();
         let mut depth = 0isize;
         let mut entered = false;
         let mut closed = false;
         for (body_offset, part) in code_lines[index + offset..].iter().enumerate() {
-            let segment = if body_offset == 0 { &part[start_column..] } else { *part };
+            let segment = if body_offset == 0 {
+                &part[start_column..]
+            } else {
+                *part
+            };
             let mut end_column = segment.len();
             for (column, character) in segment.char_indices() {
                 if character == '{' {
@@ -403,7 +409,9 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
             }
             body.push_str(&segment[..end_column]);
             body.push(' ');
-            if closed { break; }
+            if closed {
+                break;
+            }
         }
         if closed && call_is_parameter_passthrough(&signature, &body) {
             findings.push(Finding {
