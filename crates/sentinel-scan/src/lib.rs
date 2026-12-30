@@ -360,6 +360,16 @@ fn detect_python_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<
     if path.extension().and_then(|value| value.to_str()) != Some("py") {
         return Vec::new();
     }
+    // Test modules routinely define tiny capture adapters and fake sockets;
+    // these are fixtures, not production pass-through wrappers.
+    let is_test_module = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .is_some_and(|name| name.starts_with("test_"))
+        || path.components().any(|component| component.as_os_str() == "tests");
+    if is_test_module {
+        return Vec::new();
+    }
     let mut findings = Vec::new();
     for (index, line) in code_lines.iter().enumerate() {
         let trimmed = line.trim();
