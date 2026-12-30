@@ -743,7 +743,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn detects_rust_pass_through_wrapper() {
         let findings = scan_source(
             Path::new("wrapper.rs"),
@@ -766,7 +765,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn assertion_detector_tracks_nested_blocks_until_function_end() {
         let source = "#[test]\nfn nested() {\n    if true {\n        let value = 1;\n    }\n    assert_eq!(value, 1);\n}";
         let findings = scan_source(Path::new("nested.rs"), source);
@@ -775,6 +773,7 @@ mod tests {
             .any(|finding| finding.detector == "assertion-free-test"));
     }
 
+    #[test]
     fn detects_rust_test_without_assertions() {
         let source = "#[test]\nfn test_placeholder() { let _value = compute(); }";
         let findings = scan_source(Path::new("tests.rs"), source);
@@ -799,6 +798,7 @@ mod tests {
         assert_eq!(findings[0].detector, "stub");
     }
 
+    #[test]
     fn detects_rust_todo_macro() {
         let findings = scan_source(Path::new("sample.rs"), "fn sample() { todo!() }");
         assert_eq!(findings.len(), 1);
