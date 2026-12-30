@@ -66,8 +66,7 @@ fn expand_sensitive_path(value: &str) -> PathBuf {
     let Some(relative) = value.strip_prefix("~/") else {
         return PathBuf::from(value);
     };
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"));
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
     home.map(|directory| PathBuf::from(directory).join(relative))
         .unwrap_or_else(|| PathBuf::from(value))
 }
@@ -180,9 +179,6 @@ mod tests {
     fn preserves_absolute_and_project_relative_sensitive_paths() {
         assert_eq!(expand_sensitive_path(".env"), PathBuf::from(".env"));
         let absolute = std::env::temp_dir().join("sentinel-key");
-        assert_eq!(
-            expand_sensitive_path(absolute.to_str().unwrap()),
-            absolute
-        );
+        assert_eq!(expand_sensitive_path(absolute.to_str().unwrap()), absolute);
     }
 }

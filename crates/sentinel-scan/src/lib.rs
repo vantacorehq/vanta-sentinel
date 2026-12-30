@@ -934,10 +934,15 @@ mod tests {
     #[test]
     fn detects_repeated_inline_comments_without_matching_comment_text_in_strings() {
         let source = concat!(
-            "let first = \"https:", "/", "/example.invalid/path\";\n",
-            "let a = 1; /", "/ generated operation follows the shared template\n",
-            "let b = 2; /", "/ generated operation follows the shared template\n",
-            "let c = 3; /", "/ generated operation follows the shared template\n",
+            "let first = \"https:",
+            "/",
+            "/example.invalid/path\";\n",
+            "let a = 1; /",
+            "/ generated operation follows the shared template\n",
+            "let b = 2; /",
+            "/ generated operation follows the shared template\n",
+            "let c = 3; /",
+            "/ generated operation follows the shared template\n",
         );
         let findings = scan_source(Path::new("comments.rs"), source);
         assert_eq!(
@@ -1031,8 +1036,8 @@ mod tests {
     #[test]
     fn deterministic_adversarial_source_sweep_never_panics_or_escapes_line_bounds() {
         let alphabet = [
-            'a', 'Z', '0', '_', ' ', '\n', '\r', '{', '}', '(', ')', '[', ']',
-            '/', '*', '#', '\\', '"', '\'', '`', ':', ';', ',', '雪', 'é',
+            'a', 'Z', '0', '_', ' ', '\n', '\r', '{', '}', '(', ')', '[', ']', '/', '*', '#', '\\',
+            '"', '\'', '`', ':', ';', ',', '雪', 'é',
         ];
         let mut state = 0x8f31_7a29_d4c6_b5e1u64;
         for case in 0..2_048 {
