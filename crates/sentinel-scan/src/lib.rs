@@ -332,7 +332,13 @@ fn call_is_parameter_passthrough(signature: &str, body: &str) -> bool {
         return false;
     }
     let callee = expression[..open_call].trim();
-    if callee.is_empty() || callee.chars().any(char::is_whitespace) {
+    if callee.is_empty()
+        || callee.chars().any(char::is_whitespace)
+        // Qualified module calls and receiver methods are intentional API,
+        // trait, or adapter delegation rather than empty free-function wrappers.
+        || callee.contains("::")
+        || callee.contains('.')
+    {
         return false;
     }
     let args = expression[open_call + 1..close_call]
@@ -967,6 +973,19 @@ mod tests {
         assert!(findings
             .iter()
             .any(|finding| finding.detector == "pass-through-wrapper"));
+    }
+
+    #[test]
+    fn qualified_module_and_receiver_delegation_are_not_slop_wrappers() {
+        for source in [
+            "fn module_facade(value: i32) -> i32 { codec::decode(value) }",
+            "fn receiver_adapter(&self, value: i32) -> i32 { self.inner.decode(value) }",
+        ] {
+            let findings = scan_source(Path::new("adapter.rs"), source);
+            assert!(!findings
+                .iter()
+                .any(|finding| finding.detector == "pass-through-wrapper"));
+        }
     }
 
     #[test]
