@@ -156,6 +156,57 @@ mod tests {
     }
 
     #[test]
+    fn rejects_every_single_bit_flip_in_header_and_payload() {
+        let path = temp_path("all-bit-flips");
+        write(&path, b"deterministic evidence payload").unwrap();
+        let original = fs::read(&path).unwrap();
+        for byte_index in 0..original.len() {
+            for bit in 0..8 {
+                let mut corrupted = original.clone();
+                corrupted[byte_index] ^= 1 << bit;
+                fs::write(&path, corrupted).unwrap();
+                assert!(
+                    verify(&path).is_err(),
+                    "accepted bit flip at byte {byte_index}, bit {bit}"
+                );
+            }
+        }
+        fs::write(&path, original).unwrap();
+        assert!(verify(&path).is_ok());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_digest_tampering_after_crc_remains_valid() {
+        let path = temp_path("digest-tampered");
+        write(&path, b"payload with valid CRC").unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[22] ^= 0x80;
+        fs::write(&path, bytes).unwrap();
+        let error = verify(&path).unwrap_err();
+        assert!(error.to_string().contains("SHA-256 mismatch"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_trailing_bytes_and_oversized_declared_payload() {
+        let path = temp_path("length-adversarial");
+        write(&path, b"bounded").unwrap();
+        let mut trailing = fs::read(&path).unwrap();
+        trailing.push(0);
+        fs::write(&path, trailing).unwrap();
+        assert!(verify(&path).is_err());
+
+        let mut oversized = vec![0u8; HEADER_LEN];
+        oversized[..8].copy_from_slice(SNAPSHOT_MAGIC);
+        oversized[8..10].copy_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+        oversized[10..18].copy_from_slice(&(MAX_PAYLOAD_LEN + 1).to_le_bytes());
+        fs::write(&path, oversized).unwrap();
+        assert!(verify(&path).is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn rejects_declared_length_mismatch() {
         let path = temp_path("length");
         write(&path, b"payload").unwrap();
