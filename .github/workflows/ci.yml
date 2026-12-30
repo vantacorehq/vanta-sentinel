@@ -21,16 +21,6 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace --all-targets --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Run scanner throughput and latency benchmark
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo bench --bench scan | tee sentinel-scan-benchmark.txt
-      - name: Upload scanner benchmark measurements
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: sentinel-scan-benchmarks
-          path: sentinel-scan-benchmark.txt
-          retention-days: 30
       - run: cargo run -- scan . --json
       - name: Run scanner throughput and latency benchmark
         if: matrix.os == 'ubuntu-latest'
