@@ -59,7 +59,7 @@ fn main() -> Result<()> {
             if json { println!("{}", serde_json::to_string_pretty(&report)?); }
             else {
                 println!("Slop Score: {:.2}%", report.score);
-                println!("Files: {}  Bytes: {}  Findings: {}", report.files_scanned, report.bytes_scanned, report.findings.len());
+                println!("Files: {}  LOC: {}  Bytes: {}  Findings: {}", report.files_scanned, report.lines_scanned, report.bytes_scanned, report.findings.len());
                 for f in &report.findings { println!("{}:{} [{}] {}", f.path, f.line, f.detector, f.message); }
             }
             if threshold.is_some_and(|limit| report.score > f64::from(limit)) { std::process::exit(2); }
