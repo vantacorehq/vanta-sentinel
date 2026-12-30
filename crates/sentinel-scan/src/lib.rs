@@ -494,7 +494,8 @@ fn detect_assertion_free_tests(path: &Path, code_lines: &[&str]) -> Vec<Finding>
                         break;
                     }
                 }
-                let child_process_helper = body.contains("std::process::exit(") && body.contains("std::env::var(");
+                let child_process_helper =
+                    body.contains("std::process::exit(") && body.contains("std::env::var(");
                 if !child_process_helper && !assertions.iter().any(|needle| body.contains(needle)) {
                     findings.push(Finding {
                         path: path.display().to_string(),

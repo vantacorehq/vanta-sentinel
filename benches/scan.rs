@@ -8,7 +8,8 @@ use std::{
 
 const FILES: usize = 512;
 const TRIALS: usize = 25;
-const SOURCE: &str = "pub fn transform(value: u64) -> u64 { value.wrapping_mul(0x9e3779b97f4a7c15) }\n";
+const SOURCE: &str =
+    "pub fn transform(value: u64) -> u64 { value.wrapping_mul(0x9e3779b97f4a7c15) }\n";
 
 fn percentile(samples: &mut [Duration], percentile: usize) -> Duration {
     samples.sort_unstable();
@@ -16,8 +17,8 @@ fn percentile(samples: &mut [Duration], percentile: usize) -> Duration {
 }
 
 fn main() -> Result<()> {
-    let root: PathBuf = std::env::temp_dir()
-        .join(format!("vanta-sentinel-scan-bench-{}", std::process::id()));
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("vanta-sentinel-scan-bench-{}", std::process::id()));
     if root.exists() {
         fs::remove_dir_all(&root)?;
     }
@@ -31,8 +32,15 @@ fn main() -> Result<()> {
     for _ in 0..TRIALS {
         let trial = Instant::now();
         let report = scan_path(&root)?;
-        ensure!(report.files_scanned == FILES, "scanner saw {} files, expected {FILES}", report.files_scanned);
-        ensure!(report.findings.is_empty(), "benchmark fixture produced unexpected findings");
+        ensure!(
+            report.files_scanned == FILES,
+            "scanner saw {} files, expected {FILES}",
+            report.files_scanned
+        );
+        ensure!(
+            report.findings.is_empty(),
+            "benchmark fixture produced unexpected findings"
+        );
         samples.push(trial.elapsed());
     }
     let elapsed = started.elapsed();
