@@ -356,6 +356,97 @@ fn call_is_parameter_passthrough(signature: &str, body: &str) -> bool {
         })
 }
 
+fn detect_python_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding> {
+    if path.extension().and_then(|value| value.to_str()) != Some("py") {
+        return Vec::new();
+    }
+    let mut findings = Vec::new();
+    for (index, line) in code_lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if !(trimmed.starts_with("def ") || trimmed.starts_with("async def ")) {
+            continue;
+        }
+        let base_indent = line.len() - line.trim_start().len();
+        let mut header = String::new();
+        let mut depth = 0isize;
+        let mut opened = false;
+        let mut header_end = None;
+        for (offset, part) in code_lines[index..].iter().enumerate() {
+            header.push_str(part.trim());
+            header.push(' ');
+            for character in part.chars() {
+                if character == '(' {
+                    depth += 1;
+                    opened = true;
+                } else if character == ')' {
+                    depth -= 1;
+                }
+            }
+            if opened && depth == 0 && part.trim_end().ends_with(':') {
+                header_end = Some(index + offset);
+                break;
+            }
+        }
+        let Some(header_end) = header_end else {
+            continue;
+        };
+        let Some(open) = header.find('(') else {
+            continue;
+        };
+        let Some(close_relative) = header[open + 1..].find(')') else {
+            continue;
+        };
+        let raw_parameters = &header[open + 1..open + 1 + close_relative];
+        let mut parameters = Vec::new();
+        let mut unsupported = false;
+        for parameter in raw_parameters.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+            if parameter.starts_with('*') {
+                unsupported = true;
+                break;
+            }
+            let name = parameter
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .split('=')
+                .next()
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() || !name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_') {
+                unsupported = true;
+                break;
+            }
+            if name != "self" && name != "cls" {
+                parameters.push(name.to_string());
+            }
+        }
+        if unsupported || parameters.is_empty() {
+            continue;
+        }
+        let mut body = String::new();
+        for part in code_lines.iter().skip(header_end + 1) {
+            let indentation = part.len() - part.trim_start().len();
+            if !part.trim().is_empty() && indentation <= base_indent {
+                break;
+            }
+            body.push_str(part.trim());
+            body.push(' ');
+        }
+        let signature = format!("fn({})", parameters.join(","));
+        let normalized_body = body.replace("return await ", "return ");
+        if call_is_parameter_passthrough(&signature, &normalized_body) {
+            findings.push(Finding {
+                path: path.display().to_string(),
+                line: index + 1,
+                detector: "pass-through-wrapper",
+                message: "Python function body only forwards its parameters to another call".into(),
+                weight: 1.0,
+            });
+        }
+    }
+    findings
+}
+
 fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (index, line) in code_lines.iter().enumerate() {
@@ -760,6 +851,7 @@ fn scan_source(path: &Path, source: &str) -> Vec<Finding> {
     }
 
     findings.extend(detect_pass_through_wrappers(path, &code_lines));
+    findings.extend(detect_python_pass_through_wrappers(path, &code_lines));
     findings.extend(detect_assertion_free_tests(path, &code_lines));
     findings.extend(detect_repeated_comments(path, source));
     findings
@@ -863,6 +955,24 @@ mod tests {
             Path::new("wrapper.rs"),
             "fn convert(value: i32) -> i32 { inner(value + 1) }",
         );
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.detector == "pass-through-wrapper"));
+    }
+
+    #[test]
+    fn detects_python_pass_through_wrappers_with_annotated_parameters() {
+        let source = "def forward(value: int, count=1):\n    return inner(value, count)\n";
+        let findings = scan_source(Path::new("wrapper.py"), source);
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "pass-through-wrapper"));
+    }
+
+    #[test]
+    fn does_not_flag_python_wrapper_that_transforms_input() {
+        let source = "def convert(value):\n    return inner(value + 1)\n";
+        let findings = scan_source(Path::new("wrapper.py"), source);
         assert!(!findings
             .iter()
             .any(|finding| finding.detector == "pass-through-wrapper"));
