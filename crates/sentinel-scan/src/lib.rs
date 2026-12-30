@@ -495,8 +495,8 @@ fn detect_pass_through_wrappers(path: &Path, code_lines: &[&str]) -> Vec<Finding
             continue;
         };
         let mut body = String::new();
-        let mut depth = 0isize;
-        let mut entered = false;
+        let mut depth = 1isize;
+        let mut entered = true;
         let mut closed = false;
         for (body_offset, part) in code_lines[index + offset..].iter().enumerate() {
             let segment = if body_offset == 0 {
@@ -1036,7 +1036,7 @@ mod tests {
 
     #[test]
     fn unwrap_without_a_value_assertion_is_reported_as_a_weak_test() {
-        let source = "#[test]\\nfn success_test() {\\n    compute().unwrap();\\n}";
+        let source = "#[test]\nfn success_test() {\n    compute().unwrap();\n}";
         let findings = scan_source(Path::new("tests.rs"), source);
         assert!(findings
             .iter()
