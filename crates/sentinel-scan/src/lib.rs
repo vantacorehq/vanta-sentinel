@@ -1243,4 +1243,23 @@ mod tests {
         assert!(scan_path(&root).is_err());
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn detects_python_test_without_assertions() {
+        let source = "def test_placeholder():\\n    perform_work()\\n";
+        let findings = scan_source(Path::new("test_sample.py"), source);
+        assert!(findings
+            .iter()
+            .any(|finding| finding.detector == "assertion-free-test"));
+    }
+
+    #[test]
+    fn recognizes_python_pytest_exception_expectations() {
+        let source =
+            "def test_invalid_input():\\n    with pytest.raises(ValueError):\\n        parse_input()\\n";
+        let findings = scan_source(Path::new("test_sample.py"), source);
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.detector == "assertion-free-test"));
+    }
+
 }
