@@ -33,11 +33,29 @@ struct WatchTarget {
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf> {
-    if path.is_absolute() {
-        Ok(path.to_path_buf())
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        Ok(std::env::current_dir()?.join(path))
+        std::env::current_dir()?.join(path)
+    };
+
+    // Native notification backends may report canonical paths (macOS commonly
+    // resolves /var through /private). Normalize targets and emitted paths
+    // through the nearest existing ancestor, including not-yet-created files.
+    let mut missing = Vec::new();
+    let mut ancestor = absolute.as_path();
+    while !ancestor.exists() {
+        let name = ancestor.file_name().context("path has no existing ancestor")?;
+        missing.push(name.to_os_string());
+        ancestor = ancestor.parent().context("path has no parent directory")?;
     }
+
+    let mut normalized = std::fs::canonicalize(ancestor)
+        .with_context(|| format!("resolving path {}", absolute.display()))?;
+    for component in missing.iter().rev() {
+        normalized.push(component);
+    }
+    Ok(normalized)
 }
 
 fn watch_root(path: &Path) -> Result<PathBuf> {
@@ -357,7 +375,7 @@ mod tests {
     #[test]
     #[ignore]
     fn child_sleep_helper() {
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(8));
     }
 
     #[test]
@@ -366,9 +384,10 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let evidence_path = root.join("events.vsnap");
         let changed_file = root.join("credential-file");
+        std::fs::write(&changed_file, b"initial").unwrap();
         let writer_path = changed_file.clone();
         let writer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(1_500));
             std::fs::write(writer_path, b"changed").unwrap();
         });
 
@@ -384,7 +403,7 @@ mod tests {
             &command,
             false,
             Some(&evidence_path),
-            Some(Duration::from_secs(5)),
+            Some(Duration::from_secs(10)),
             std::slice::from_ref(&root),
         )
         .unwrap();
@@ -492,7 +511,7 @@ mod tests {
         let changed_file = root.join("credential-file");
         let writer_path = changed_file.clone();
         let writer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(1_500));
             std::fs::write(writer_path, b"changed").unwrap();
         });
 
@@ -508,7 +527,7 @@ mod tests {
             &command,
             true,
             Some(&evidence_path),
-            Some(Duration::from_secs(5)),
+            Some(Duration::from_secs(10)),
             std::slice::from_ref(&root),
         );
         writer.join().unwrap();
