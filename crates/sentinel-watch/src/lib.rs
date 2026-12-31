@@ -33,11 +33,34 @@ struct WatchTarget {
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf> {
-    if path.is_absolute() {
-        Ok(path.to_path_buf())
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        Ok(std::env::current_dir()?.join(path))
+        std::env::current_dir()?.join(path)
+    };
+
+    // Native notification backends may report canonical paths (macOS commonly
+    // resolves /var through /private). Normalize both configured targets and
+    // emitted event paths through the nearest existing ancestor so matching
+    // remains stable even when the final sensitive file does not exist yet.
+    let mut missing = Vec::new();
+    let mut ancestor = absolute.as_path();
+    while !ancestor.exists() {
+        let name = ancestor
+            .file_name()
+            .context("path has no existing ancestor")?;
+        missing.push(name.to_os_string());
+        ancestor = ancestor
+            .parent()
+            .context("path has no parent directory")?;
     }
+
+    let mut normalized = std::fs::canonicalize(ancestor)
+        .with_context(|| format!("resolving path {}", absolute.display()))?;
+    for component in missing.iter().rev() {
+        normalized.push(component);
+    }
+    Ok(normalized)
 }
 
 fn watch_root(path: &Path) -> Result<PathBuf> {
