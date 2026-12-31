@@ -45,7 +45,9 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
     let mut missing = Vec::new();
     let mut ancestor = absolute.as_path();
     while !ancestor.exists() {
-        let name = ancestor.file_name().context("path has no existing ancestor")?;
+        let name = ancestor
+            .file_name()
+            .context("path has no existing ancestor")?;
         missing.push(name.to_os_string());
         ancestor = ancestor.parent().context("path has no parent directory")?;
     }
