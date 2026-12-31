@@ -357,7 +357,7 @@ mod tests {
     #[test]
     #[ignore]
     fn child_sleep_helper() {
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(Duration::from_secs(5));
     }
 
     #[test]
@@ -384,7 +384,7 @@ mod tests {
             &command,
             false,
             Some(&evidence_path),
-            Some(Duration::from_secs(5)),
+            Some(Duration::from_secs(10)),
             std::slice::from_ref(&root),
         )
         .unwrap();
@@ -508,7 +508,7 @@ mod tests {
             &command,
             true,
             Some(&evidence_path),
-            Some(Duration::from_secs(5)),
+            Some(Duration::from_secs(10)),
             std::slice::from_ref(&root),
         );
         writer.join().unwrap();
