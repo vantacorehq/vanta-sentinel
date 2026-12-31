@@ -19,6 +19,7 @@ def main() -> None:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         ).stdout
     )
     lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
