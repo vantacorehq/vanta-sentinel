@@ -50,9 +50,7 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
             .file_name()
             .context("path has no existing ancestor")?;
         missing.push(name.to_os_string());
-        ancestor = ancestor
-            .parent()
-            .context("path has no parent directory")?;
+        ancestor = ancestor.parent().context("path has no parent directory")?;
     }
 
     let mut normalized = std::fs::canonicalize(ancestor)
