@@ -1261,5 +1261,4 @@ mod tests {
             .iter()
             .any(|finding| finding.detector == "assertion-free-test"));
     }
-
 }
