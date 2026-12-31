@@ -357,7 +357,7 @@ mod tests {
     #[test]
     #[ignore]
     fn child_sleep_helper() {
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(8));
     }
 
     #[test]
@@ -366,9 +366,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let evidence_path = root.join("events.vsnap");
         let changed_file = root.join("credential-file");
+        std::fs::write(&changed_file, b"initial").unwrap();
         let writer_path = changed_file.clone();
         let writer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
+            // Allow native filesystem backends (notably macOS FSEvents) to finish
+            // attaching before mutating the already-existing watched file.
+            std::thread::sleep(Duration::from_millis(1_500));
             std::fs::write(writer_path, b"changed").unwrap();
         });
 
