@@ -39,15 +39,21 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
         std::env::current_dir()?.join(path)
     };
 
-    if let Ok(canonical) = std::fs::canonicalize(&absolute) {
-        return Ok(canonical);
+    // Normalize native watcher paths through the nearest existing ancestor.
+    // This also supports targets that have not been created yet.
+    let mut missing = Vec::new();
+    let mut ancestor = absolute.as_path();
+    while !ancestor.exists() {
+        let name = ancestor.file_name().context("path has no existing ancestor")?;
+        missing.push(name.to_os_string());
+        ancestor = ancestor.parent().context("path has no parent directory")?;
     }
-    if let (Some(parent), Some(file_name)) = (absolute.parent(), absolute.file_name()) {
-        if let Ok(canonical_parent) = std::fs::canonicalize(parent) {
-            return Ok(canonical_parent.join(file_name));
-        }
+    let mut normalized = std::fs::canonicalize(ancestor)
+        .with_context(|| format!("resolving path {}", absolute.display()))?;
+    for component in missing.iter().rev() {
+        normalized.push(component);
     }
-    Ok(absolute)
+    Ok(normalized)
 }
 
 fn watch_root(path: &Path) -> Result<PathBuf> {
