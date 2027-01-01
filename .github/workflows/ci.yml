@@ -36,6 +36,21 @@ jobs:
           path: scanner-benchmark.txt
           retention-days: 30
 
+      - name: Build scanner for portfolio dogfood
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo build --release --locked --bin vanta-sentinel
+      - name: Scan all 29 portfolio repositories
+        if: matrix.os == 'ubuntu-latest'
+        run: bash scripts/portfolio-dogfood.sh target/portfolio-checkouts target/portfolio-reports
+      - name: Upload portfolio scan reports
+        if: always() && matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-portfolio-scan
+          path: target/portfolio-reports/
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Generate and validate dependency SBOM
         run: |
           python -m py_compile scripts/generate_sbom.py
