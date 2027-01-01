@@ -33,11 +33,21 @@ struct WatchTarget {
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf> {
-    if path.is_absolute() {
-        Ok(path.to_path_buf())
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        Ok(std::env::current_dir()?.join(path))
+        std::env::current_dir()?.join(path)
+    };
+
+    if let Ok(canonical) = std::fs::canonicalize(&absolute) {
+        return Ok(canonical);
     }
+    if let (Some(parent), Some(file_name)) = (absolute.parent(), absolute.file_name()) {
+        if let Ok(canonical_parent) = std::fs::canonicalize(parent) {
+            return Ok(canonical_parent.join(file_name));
+        }
+    }
+    Ok(absolute)
 }
 
 fn watch_root(path: &Path) -> Result<PathBuf> {
@@ -65,6 +75,22 @@ fn watch_root(path: &Path) -> Result<PathBuf> {
 
 fn target_matches(target: &WatchTarget, path: &Path) -> bool {
     path == target.path.as_path() || (target.recursive && path.starts_with(&target.path))
+}
+
+#[cfg(unix)]
+#[test]
+fn absolute_path_resolves_symlinked_parent_for_missing_targets() {
+    let root = std::env::temp_dir().join(format!("sentinel-path-{}", std::process::id()));
+    let alias = root.with_extension("alias");
+    std::fs::create_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+
+    let expected = std::fs::canonicalize(&root).unwrap().join("not-created-yet");
+    let actual = absolute_path(&alias.join("not-created-yet")).unwrap();
+    assert_eq!(actual, expected);
+
+    let _ = std::fs::remove_file(alias);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 type FsReceiver = Receiver<notify::Result<notify::Event>>;
