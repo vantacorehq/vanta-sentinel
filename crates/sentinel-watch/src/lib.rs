@@ -85,7 +85,9 @@ fn absolute_path_resolves_symlinked_parent_for_missing_targets() {
     std::fs::create_dir_all(&root).unwrap();
     std::os::unix::fs::symlink(&root, &alias).unwrap();
 
-    let expected = std::fs::canonicalize(&root).unwrap().join("not-created-yet");
+    let expected = std::fs::canonicalize(&root)
+        .unwrap()
+        .join("not-created-yet");
     let actual = absolute_path(&alias.join("not-created-yet")).unwrap();
     assert_eq!(actual, expected);
 
