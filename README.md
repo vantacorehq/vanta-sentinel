@@ -2,13 +2,10 @@
 
 <p align="center">
   <img src="docs/banner.svg" alt="Vanta Sentinel source analysis and runtime evidence banner" width="100%">
-</p>
 
-<p align="left">
   [![CI](https://github.com/vantacorehq/vanta-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/vantacorehq/vanta-sentinel/actions/workflows/ci.yml)
   ![Rust 1.79+](https://img.shields.io/badge/Rust-1.79%2B-DEA584?logo=rust&logoColor=white)
   ![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2EA44F)
-</p>
 **Source analysis, runtime monitoring, verifiable evidence, and incident reconstruction.**
 
 Vanta Sentinel is a Rust workspace designed to connect source analysis, runtime observations, policy decisions, and forensic artifacts through a shared evidence model.
